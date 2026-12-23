@@ -1,0 +1,71 @@
+/* Emberfield semantic tokens. Source: design-specs/Emberfield_Design_System_v0.1.md §02.
+   Components use these names only; a primitive hex never appears in style.css. */
+:root {
+  color-scheme: dark;
+  --canvas: #101318;
+  --surface: #171C22;
+  --surface-raised: #20262E;
+  --surface-hover: #252E38;
+  --text-primary: #F2F4F6;
+  --text-secondary: #B2BEC9;
+  --text-muted: #8794A4;
+  --border-subtle: #303944;
+  --border-control: #667585;
+  --accent: #F5A15C;
+  --action-primary: #F5A15C;
+  --action-on-primary: #101318;
+  --focus: #84B7F6;
+  --info: #84B7F6;
+  --success: #7FD5AC;
+  --warning: #F3C66D;
+  --danger: #FF9595;
+  --changed: #B9A6FF;
+  --selection: #27384B;
+  --code-string: #A8DDBE;
+  --code-number: #F1C381;
+  --code-keyword: #B9A6FF;
+  --code-property: #9BCCF5;
+  --shadow-overlay: 0 12px 32px rgb(0 0 0 / 0.36);
+
+  --space-2: 2px; --space-4: 4px; --space-8: 8px; --space-12: 12px;
+  --space-16: 16px; --space-24: 24px; --space-32: 32px; --space-48: 48px;
+  --radius-field: 4px; --radius-button: 6px; --radius-card: 8px; --radius-dialog: 12px;
+
+  --font-ui: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+
+  --motion-hover: 100ms; --motion-panel: 160ms; --motion-dialog: 200ms;
+
+  /* Standard density. */
+  --row: 40px; --toolbar: 44px; --field: 36px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { color-scheme: light;
+    --canvas: #F4F6F8; --surface: #FFFFFF; --surface-raised: #EAF0F4; --surface-hover: #E2E8EF;
+    --text-primary: #18232E; --text-secondary: #4A5969; --text-muted: #526274;
+    --border-subtle: #D9E1E8; --border-control: #697A8B;
+    --accent: #A84321; --action-primary: #A84321; --action-on-primary: #FFFFFF;
+    --focus: #1765AF; --info: #185C9D; --success: #146B49; --warning: #875700; --danger: #B42D36;
+    --changed: #5C43A3; --selection: #DCE9F7;
+    --code-string: #22623F; --code-number: #815100; --code-keyword: #5C43A3; --code-property: #175A88;
+    --shadow-overlay: 0 12px 32px rgb(24 35 46 / 0.16);
+  }
+}
+:root[data-theme="light"] { color-scheme: light;
+  --canvas: #F4F6F8; --surface: #FFFFFF; --surface-raised: #EAF0F4; --surface-hover: #E2E8EF;
+  --text-primary: #18232E; --text-secondary: #4A5969; --text-muted: #526274;
+  --border-subtle: #D9E1E8; --border-control: #697A8B;
+  --accent: #A84321; --action-primary: #A84321; --action-on-primary: #FFFFFF;
+  --focus: #1765AF; --info: #185C9D; --success: #146B49; --warning: #875700; --danger: #B42D36;
+  --changed: #5C43A3; --selection: #DCE9F7;
+  --code-string: #22623F; --code-number: #815100; --code-keyword: #5C43A3; --code-property: #175A88;
+  --shadow-overlay: 0 12px 32px rgb(24 35 46 / 0.16);
+}
+
+:root[data-density="compact"] { --row: 32px; --toolbar: 40px; --field: 32px; }
+:root[data-density="comfortable"] { --row: 48px; --toolbar: 48px; --field: 40px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-hover: 0ms; --motion-panel: 0ms; --motion-dialog: 0ms; }
+}

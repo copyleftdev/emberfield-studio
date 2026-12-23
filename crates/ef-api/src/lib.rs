@@ -1,0 +1,671 @@
+//! The one vocabulary between the UI and the shell.
+//!
+//! The UI sends a [`Request`] as JSON and gets a [`Response`] as JSON. The shell owns every
+//! credential: a service account key goes in once, when it is added, and no credential ever comes
+//! back out. Documents travel as `google.firestore.v1.Value`-shaped JSON, so
+//! the UI decodes them with `ef-value` and nothing is coerced in transit.
+
+#![forbid(unsafe_code)]
+
+use serde::{Deserialize, Serialize};
+
+/// What the UI asks of the shell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Request {
+    /// The current connection, the saved preferences and any emulators found on this machine.
+    Status,
+    /// Connect to a Firestore emulator.
+    ConnectEmulator {
+        /// `host:port`, no scheme.
+        host: String,
+        /// The project ID to use; the emulator keeps data per project.
+        project: String,
+        /// The database ID; `(default)` unless named.
+        database: String,
+    },
+    /// The projects a Google account can see.
+    ListProjects {
+        /// The account's ID, from [`Status::accounts`].
+        account: String,
+    },
+    /// The Firestore databases in one project.
+    ListDatabases {
+        /// The account's ID.
+        account: String,
+        /// The project ID.
+        project: String,
+    },
+    /// Connect to a database on Google Cloud.
+    ConnectGoogle {
+        /// The account's ID.
+        account: String,
+        /// The project ID.
+        project: String,
+        /// The database ID.
+        database: String,
+        /// The label the person chose for this database. Never guessed.
+        environment: Environment,
+    },
+    /// Add a service account: the text of its key file. The shell checks it and moves it into the
+    /// keychain; it is never sent back.
+    AddServiceAccountKey {
+        /// The key file's JSON text.
+        json: String,
+    },
+    /// Forget an added service account and delete its key from the keychain.
+    RemoveAccount {
+        /// The account's ID.
+        account: String,
+    },
+    /// Read one document.
+    GetDocument {
+        /// The document path below the root, such as `orders/ord_1`.
+        path: String,
+    },
+    /// Write some values of a document, only if the document is unchanged since it was read.
+    /// What the writes do not name is left as it is.
+    WriteDocument {
+        /// The document path below the root.
+        path: String,
+        /// What to set and remove.
+        writes: Vec<FieldWrite>,
+        /// The document's `update_time` when it was read, RFC 3339: the write's precondition.
+        base_update_time: String,
+    },
+    /// Read several documents in one call. The answer has one entry per path, in order.
+    GetDocuments {
+        /// The document paths below the root.
+        paths: Vec<String>,
+    },
+    /// Write to several documents in one call. Each write stands or falls by itself and is
+    /// applied only if its document is unchanged since `base_update_time`.
+    BulkWrite {
+        /// The writes. No path may appear twice.
+        items: Vec<BulkItem>,
+    },
+    /// Create a document, only if there is none at that path.
+    CreateDocument {
+        /// The document path below the root.
+        path: String,
+        /// Its fields: field name to `google.firestore.v1.Value` JSON.
+        fields: serde_json::Map<String, serde_json::Value>,
+    },
+    /// Keep a draft of a document of the live connection on this computer, replacing any
+    /// earlier one for the same document.
+    SaveDraft {
+        /// The document path below the root.
+        path: String,
+        /// The draft.
+        draft: SavedDraft,
+    },
+    /// The composite indexes of the live connection's database. Definitions only.
+    ListIndexes,
+    /// The queries saved for the live connection's database.
+    ListQueries,
+    /// Save a query under a name, replacing one of the same name. Nothing is sent to Firestore.
+    SaveQuery {
+        /// The name, unique within the database.
+        name: String,
+        /// The query text.
+        sql: String,
+    },
+    /// Forget a saved query.
+    DeleteQuery {
+        /// Its name.
+        name: String,
+    },
+    /// The kept draft of a document of the live connection, if any.
+    LoadDraft {
+        /// The document path below the root.
+        path: String,
+    },
+    /// Forget the kept draft of a document of the live connection.
+    DropDraft {
+        /// The document path below the root.
+        path: String,
+    },
+    /// Delete one document, only if it is unchanged since it was read. Documents in its
+    /// subcollections are not deleted.
+    DeleteDocument {
+        /// The document path below the root.
+        path: String,
+        /// The document's `update_time` when it was read, RFC 3339: the delete's precondition.
+        base_update_time: String,
+    },
+    /// Drop the connection.
+    Disconnect,
+    /// One page of collection IDs under the root, or under the document at `parent`.
+    ListCollections {
+        /// A document path such as `orders/ord_1`, or `None` for the root.
+        parent: Option<String>,
+        /// The token from the previous page.
+        page_token: Option<String>,
+    },
+    /// The first `limit` documents of a collection.
+    Scan {
+        /// A collection path such as `orders` or `orders/ord_1/items`.
+        collection: String,
+        /// The most documents to return.
+        limit: i32,
+    },
+    /// Run a query written in Emberfield's SQL dialect (see `ef-query`).
+    RunQuery {
+        /// The query text.
+        sql: String,
+        /// The limit to send when the text has none.
+        default_limit: i32,
+        /// For the next page: the last document of the page before, as it was received. The
+        /// results start after it. `None` for the first page.
+        #[serde(default)]
+        after: Option<Document>,
+    },
+    /// Save the appearance preferences.
+    SetPrefs {
+        /// The preferences to save.
+        prefs: Prefs,
+    },
+}
+
+/// One value a write sets or removes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FieldWrite {
+    /// The literal map keys from the document down to the value: `["shipping", "city"]`.
+    pub path: Vec<String>,
+    /// The value as `google.firestore.v1.Value` JSON; `None` removes what is there.
+    pub value: Option<serde_json::Value>,
+}
+
+/// One document's part of a bulk write.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BulkItem {
+    /// The document path below the root.
+    pub path: String,
+    /// The document's `update_time` when the write was planned, RFC 3339.
+    pub base_update_time: String,
+    /// What to set and remove; `None` deletes the document.
+    pub writes: Option<Vec<FieldWrite>>,
+}
+
+/// How one document's part of a bulk write ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkResult {
+    /// What happened.
+    pub state: BulkState,
+    /// The document's new `update_time` after an applied update, RFC 3339.
+    pub update_time: Option<String>,
+    /// The server's message when the write was refused.
+    pub message: Option<String>,
+}
+
+/// What happened to one write of a bulk write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkState {
+    /// Applied.
+    Applied,
+    /// The document changed or was deleted after the write was planned. Nothing was written.
+    Conflict,
+    /// The principal may not write this document. Nothing was written.
+    Denied,
+    /// Refused for another reason. Nothing was written.
+    Failed,
+}
+
+/// A draft kept on this computer: what it would write, and the version it was made from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedDraft {
+    /// The document's `update_time` when the draft was started, RFC 3339.
+    pub base_update_time: String,
+    /// What the draft sets and removes.
+    pub writes: Vec<FieldWrite>,
+}
+
+/// What the shell answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "body", rename_all = "snake_case")]
+pub enum Response {
+    /// One document, or `None` if there is none at that path.
+    Document(Option<Document>),
+    /// A document was deleted.
+    Deleted {
+        /// `false` when the server confirmed the delete. `true` when the delete got no answer
+        /// and a read of the path then found no document.
+        found_gone: bool,
+    },
+    /// The answer to [`Request::GetDocuments`]: one entry per path asked, `None` where there
+    /// is no document.
+    Documents(Vec<Option<Document>>),
+    /// The answer to [`Request::BulkWrite`]: one result per item, in order.
+    Bulk(Vec<BulkResult>),
+    /// The answer to [`Request::LoadDraft`].
+    Draft(Option<SavedDraft>),
+    /// The answer to [`Request::ListIndexes`].
+    Indexes(IndexList),
+    /// The saved queries, by name: the answer to the saved-query requests.
+    Queries(Vec<SavedQuery>),
+    /// A write was applied.
+    Written {
+        /// The document's new `update_time`, RFC 3339.
+        update_time: String,
+    },
+    /// The answer to [`Request::Status`], and to a connect or disconnect.
+    Status(Status),
+    /// The answer to [`Request::ListCollections`].
+    Collections(Collections),
+    /// The answer to [`Request::ListProjects`].
+    Projects(ProjectList),
+    /// The answer to [`Request::ListDatabases`].
+    Databases(DatabaseList),
+    /// The answer to [`Request::Scan`].
+    Page(Page),
+    /// The answer to [`Request::RunQuery`].
+    Query(QueryResult),
+    /// The request was done and has nothing to return.
+    Done,
+    /// The request failed.
+    Error(ApiError),
+}
+
+/// Where the app stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    /// The live connection, if any.
+    pub connection: Option<Connection>,
+    /// The saved appearance preferences.
+    pub prefs: Prefs,
+    /// Emulators found on this machine, for the onboarding screen.
+    pub emulators: Vec<DetectedEmulator>,
+    /// Google accounts ready to use: credentials found on this machine, then added keys.
+    pub accounts: Vec<Account>,
+    /// Databases connected to before, most recent first, for one-click return.
+    pub recent: Vec<Recent>,
+}
+
+/// A Google account the shell holds a credential for. The credential itself never appears.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// The ID to name this account in requests.
+    pub id: String,
+    /// Where the credential came from.
+    pub source: AccountSource,
+    /// The email address requests are made as, when the credential records it.
+    pub email: Option<String>,
+    /// The project offered as the first choice: gcloud's configured project, or the project a
+    /// service account belongs to.
+    pub default_project: Option<String>,
+}
+
+/// Where an account's credential came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSource {
+    /// `gcloud auth application-default login` on this machine.
+    Gcloud,
+    /// The file `GOOGLE_APPLICATION_CREDENTIALS` names.
+    EnvFile,
+    /// A service account key added in the app; the key is in the operating system's keychain.
+    Key,
+}
+
+/// A database connected to before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recent {
+    /// The account's ID, or `None` for an emulator.
+    pub account: Option<String>,
+    /// The emulator host, for an emulator.
+    pub host: Option<String>,
+    /// The project ID.
+    pub project: String,
+    /// The database ID.
+    pub database: String,
+    /// The label it was given.
+    pub environment: Environment,
+}
+
+/// A project an account can see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    /// The project ID.
+    pub id: String,
+    /// The display name.
+    pub name: String,
+}
+
+/// The answer to [`Request::ListProjects`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectList {
+    /// The account that was asked about.
+    pub account: String,
+    /// The projects, by ID.
+    pub projects: Vec<Project>,
+    /// Whether more exist than are listed.
+    pub partial: bool,
+}
+
+/// A Firestore database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseInfo {
+    /// The database ID.
+    pub id: String,
+    /// Whether it is a native-mode database, which is what Emberfield works with.
+    pub native: bool,
+    /// The mode as the server names it, for display.
+    pub mode: String,
+    /// The edition, if the server said.
+    pub edition: Option<Edition>,
+    /// The location ID.
+    pub location: String,
+}
+
+/// A database's edition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Edition {
+    /// Standard.
+    Standard,
+    /// Enterprise.
+    Enterprise,
+}
+
+impl Edition {
+    /// The label shown next to a database.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Enterprise => "Enterprise",
+        }
+    }
+}
+
+/// A query kept under a name. Kept on this computer; never written to Firestore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedQuery {
+    /// The name, unique within one database.
+    pub name: String,
+    /// The query text.
+    pub sql: String,
+}
+
+/// One field of a composite index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexField {
+    /// The field path.
+    pub path: String,
+    /// `ASCENDING`, `DESCENDING`, `CONTAINS` or `VECTOR`.
+    pub mode: String,
+}
+
+/// One composite index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexInfo {
+    /// The collection ID it covers.
+    pub collection: String,
+    /// `COLLECTION` or `COLLECTION_GROUP`.
+    pub scope: String,
+    /// `READY`, `CREATING` or `NEEDS_REPAIR`.
+    pub state: String,
+    /// Its fields, in index order.
+    pub fields: Vec<IndexField>,
+}
+
+/// The answer to [`Request::ListIndexes`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexList {
+    /// False for an emulator: it keeps no indexes and serves every query without one.
+    pub kept: bool,
+    /// The composite indexes, by collection.
+    pub indexes: Vec<IndexInfo>,
+    /// The server had more pages than were followed.
+    pub partial: bool,
+}
+
+/// The answer to [`Request::ListDatabases`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseList {
+    /// The project that was asked about.
+    pub project: String,
+    /// Its databases, the default one first.
+    pub databases: Vec<DatabaseInfo>,
+}
+
+/// A live connection: the target and how it may be used. Shown in the top bar at all times.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connection {
+    /// The project ID.
+    pub project: String,
+    /// The database ID.
+    pub database: String,
+    /// The environment label.
+    pub environment: Environment,
+    /// Whether writes are refused by the shell.
+    pub read_only: bool,
+    /// The endpoint, for display: an emulator host or `firestore.googleapis.com`.
+    pub endpoint: String,
+    /// The account's ID, for a Google Cloud connection.
+    pub account: Option<String>,
+    /// The database's edition, if the server said.
+    pub edition: Option<Edition>,
+}
+
+/// The environment a connection is labelled with. Set explicitly, never guessed from a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Environment {
+    /// A local emulator.
+    Emulator,
+    /// A development database.
+    Development,
+    /// A staging database.
+    Staging,
+    /// A production database.
+    Production,
+}
+
+impl Environment {
+    /// The label on the environment chip.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Emulator => "EMULATOR",
+            Self::Development => "DEVELOPMENT",
+            Self::Staging => "STAGING",
+            Self::Production => "PRODUCTION",
+        }
+    }
+}
+
+/// An emulator found on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetectedEmulator {
+    /// `host:port` of the Firestore emulator.
+    pub host: String,
+    /// The project it was started for, when known.
+    pub project: Option<String>,
+    /// How it was found, in words the onboarding screen can show.
+    pub found_by: String,
+}
+
+/// The colour theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    /// Follow the operating system.
+    #[default]
+    System,
+    /// Dark.
+    Dark,
+    /// Light.
+    Light,
+}
+
+/// The row and control density.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    /// 32 px rows.
+    Compact,
+    /// 40 px rows.
+    #[default]
+    Standard,
+    /// 48 px rows.
+    Comfortable,
+}
+
+/// Appearance preferences, saved by the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Prefs {
+    /// The colour theme.
+    pub theme: Theme,
+    /// The density.
+    pub density: Density,
+}
+
+/// One page of collection IDs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collections {
+    /// The parent document path, or `None` for the root.
+    pub parent: Option<String>,
+    /// The collection IDs.
+    pub ids: Vec<String>,
+    /// The token for the next page; `None` at the end.
+    pub next_page_token: Option<String>,
+}
+
+/// A document in wire form.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Document {
+    /// The path below the document root, such as `orders/ord_1`.
+    pub path: String,
+    /// The fields: field name to `google.firestore.v1.Value` JSON.
+    pub fields: serde_json::Map<String, serde_json::Value>,
+    /// When it was created, RFC 3339, if the server said.
+    pub create_time: Option<String>,
+    /// When it last changed, RFC 3339, if the server said.
+    pub update_time: Option<String>,
+}
+
+/// The documents one scan returned, with where they came from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Page {
+    /// The collection path that was scanned.
+    pub collection: String,
+    /// The limit that was asked for.
+    pub limit: i32,
+    /// The documents, in the server's order.
+    pub documents: Vec<Document>,
+    /// The snapshot time the server read at, RFC 3339, if it said.
+    pub read_time: Option<String>,
+}
+
+/// What one query run returned.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueryResult {
+    /// The query text that ran.
+    pub sql: String,
+    /// The documents, in the server's order. Empty for an aggregation.
+    pub documents: Vec<Document>,
+    /// The aggregate values by alias, as `google.firestore.v1.Value` JSON, for an aggregation.
+    pub aggregates: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The limit that was sent, if any.
+    pub limit: Option<i32>,
+    /// The snapshot time the server read at, RFC 3339, if it said.
+    pub read_time: Option<String>,
+    /// What the server reported about the cost. `None` when it reported nothing: the interface
+    /// then says the cost is unknown and never estimates one.
+    pub stats: Option<QueryStats>,
+}
+
+/// The server's own account of what a query cost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryStats {
+    /// Billed read operations.
+    pub read_operations: i64,
+    /// Results returned.
+    pub results_returned: i64,
+    /// Server-side execution time in microseconds, if stated.
+    pub execution_micros: Option<i64>,
+    /// The indexes the plan used, as the server described them.
+    pub indexes_used: Vec<String>,
+}
+
+/// Why a request failed, by what the user can do about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    /// There is no connection; connect first.
+    NotConnected,
+    /// The endpoint could not be reached. Results on screen are from before.
+    Unreachable,
+    /// The principal may not do this.
+    PermissionDenied,
+    /// The credential is missing or expired.
+    Unauthenticated,
+    /// The request was refused as invalid; the message says why.
+    Invalid,
+    /// The thing asked for does not exist.
+    NotFound,
+    /// The shell refused: the connection is read-only.
+    ReadOnly,
+    /// The document changed or was deleted since it was read. Nothing was written.
+    Conflict,
+    /// A write got no answer in time: it may or may not have been applied.
+    OutcomeUnknown,
+    /// The query needs an index the database does not have. The message carries Firestore's
+    /// own words, with its link to create the index.
+    IndexRequired,
+    /// Anything else; the message carries the detail.
+    Other,
+}
+
+/// A failed request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    /// What kind of failure.
+    pub kind: ErrorKind,
+    /// The detail, verbatim from its source. Never holds a credential.
+    pub message: String,
+}
+
+impl Response {
+    /// An error response.
+    #[must_use]
+    pub fn error(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self::Error(ApiError {
+            kind,
+            message: message.into(),
+        })
+    }
+
+    /// Encode as JSON text.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|e| {
+            format!(r#"{{"kind":"error","body":{{"kind":"other","message":"encode: {e}"}}}}"#)
+        })
+    }
+
+    /// Decode from JSON text; a body that is not a response becomes an error response.
+    #[must_use]
+    pub fn from_json(text: &str) -> Self {
+        serde_json::from_str(text)
+            .unwrap_or_else(|e| Self::error(ErrorKind::Other, format!("bad response: {e}")))
+    }
+}
+
+impl Request {
+    /// Encode as JSON text.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Decode from JSON text.
+    ///
+    /// # Errors
+    /// The text is not a request; the string says why.
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        serde_json::from_str(text).map_err(|e| e.to_string())
+    }
+}

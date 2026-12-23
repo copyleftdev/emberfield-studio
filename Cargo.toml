@@ -1,0 +1,107 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ef-value",
+    "crates/ef-query",
+    "crates/ef-core",
+    "crates/ef-api",
+    "crates/ef-gcp",
+    "crates/ef-store",
+    "crates/ef-service",
+    "crates/ef-ui",
+    "crates/ef-web",
+    "crates/ef-desktop",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99.0"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+ef-value = { path = "crates/ef-value" }
+ef-query = { path = "crates/ef-query" }
+ef-core = { path = "crates/ef-core" }
+ef-api = { path = "crates/ef-api" }
+ef-gcp = { path = "crates/ef-gcp" }
+ef-store = { path = "crates/ef-store" }
+ef-service = { path = "crates/ef-service" }
+ef-ui = { path = "crates/ef-ui" }
+
+# Third-party, pinned exactly. float_roundtrip: without it serde_json parses some doubles one bit
+# off (caught by ef-value/tests/value.rs, seed 1), which would change a value in the source editor.
+serde_json = { version = "=1.0.157", default-features = false, features = ["std", "float_roundtrip"] }
+serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
+# SQL text for queries. No recursive-protection feature (it needs a native stack library): the
+# parser is given a depth limit instead.
+sqlparser = { version = "=0.64.0", default-features = false, features = ["std"] }
+base64 = { version = "=0.23.1", default-features = false, features = ["std"] }
+# Generated tonic clients for google.firestore.v1 and admin.v1. rustls with bundled roots: no system
+# OpenSSL on any platform.
+gcloud-sdk = { version = "=0.34.2", default-features = false, features = ["google-firestore-v1", "google-firestore-admin-v1", "tls-webpki-roots", "auth-default-crypto"] }
+tonic = { version = "=0.14.11", default-features = false, features = ["transport", "codegen", "tls-aws-lc", "tls-webpki-roots"] }
+prost-types = { version = "=0.14.6" }
+tokio = { version = "=1.55.0", default-features = false }
+# SQLite compiled in (no system library); rusqlite_migration 2.9 requires rusqlite 0.43.
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite_migration = { version = "=2.9.0" }
+leptos = { version = "=0.8.23", features = ["csr"] }
+wasm-bindgen = { version = "0.2" }
+wasm-bindgen-futures = { version = "0.4" }
+js-sys = { version = "0.3" }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
+tower-http = { version = "0.6", default-features = false, features = ["fs"] }
+getrandom = { version = "0.4" }
+# RSA signing for service account keys. Already in the tree through rustls; named here to pin it.
+aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys"] }
+# The operating system keychain: Keychain on macOS, Credential Manager on Windows, Secret Service
+# on Linux.
+keyring = { version = "=4.2.0" }
+tauri = { version = "=2.13.1" }
+tauri-build = { version = "=2.8.1" }
+http-body-util = { version = "=0.1.5" }
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "form", "query", "rustls"] }
+
+# Power of Ten and TigerStyle. Tests may unwrap, expect, panic and index (clippy.toml).
+[workspace.lints.rust]
+unsafe_code = "forbid"
+warnings = "deny"
+unused_results = "deny"
+unused_must_use = "deny"
+missing_debug_implementations = "deny"
+missing_docs = "deny"
+unreachable_pub = "deny"
+unconditional_recursion = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+dbg_macro = "deny"
+indexing_slicing = "deny"
+as_conversions = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+cast_precision_loss = "deny"
+cast_lossless = "deny"
+float_cmp = "deny"
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+mem_forget = "deny"
+large_stack_arrays = "deny"
+too_many_lines = "deny"
+too_many_arguments = "deny"
+cognitive_complexity = "deny"
+string_slice = "deny"
+infinite_loop = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+exit = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"

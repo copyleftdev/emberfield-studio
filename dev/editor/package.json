@@ -1,0 +1,23 @@
+{
+  "name": "emberfield-editor-bundle",
+  "private": true,
+  "description": "Builds crates/ef-ui/vendor/editor.js: CodeMirror 6 with the pieces the query editor uses. Run `make editor` after changing versions or entry.js.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild entry.js --bundle --format=esm --minify --legal-comments=linked --target=es2020 --outfile=../../crates/ef-ui/vendor/editor.js"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-sql": "6.10.0",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.4",
+    "@lezer/highlight": "1.2.5",
+    "codemirror": "6.0.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "ef-value"
+description = "Typed Firestore values: lossless model, field paths, Firestore ordering and the Value-shaped JSON form."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+base64 = { workspace = true }
+
+[lints]
+workspace = true

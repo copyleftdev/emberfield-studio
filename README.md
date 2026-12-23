@@ -1,0 +1,86 @@
+# Emberfield · Firestore Studio
+
+A desktop workbench for Cloud Firestore, written in Rust: a Tauri 2 app for Windows, macOS and Linux
+with a Leptos interface compiled to WebAssembly. The name and brand are provisional and nothing here
+is affiliated with Google.
+
+- `PLAN.md`: decisions, what has been proven, the milestones and their gates.
+- `design-specs/`: the UX specification and the brand kit.
+- `docs/research/`: the Firestore capability survey and the crate survey behind the stack.
+
+## Run it
+
+```
+make emulator        # terminal 1: a local Firestore emulator on 127.0.0.1:8686
+make seed            # terminal 2: demo data
+make desktop         # the app; it finds the emulator by itself
+```
+
+`make web` serves the same interface in a browser for development. `make check` runs the formatter,
+the lint wall and every test; `make desktop-check` drives the real app through WebDriver.
+`make bundle` builds installers for the platform it runs on.
+
+Needs: Rust 1.99 with the `wasm32-unknown-unknown` target, `trunk`, `cargo-tauri`, the Firebase CLI
+(Java) for the emulator, and on Linux the WebKitGTK 4.1 development packages.
+
+`make web-fake` does the same with a local stand-in for Google, so accounts and discovery can be
+worked on with no Google account. With real gcloud credentials on the machine
+(`gcloud auth application-default login`), `make desktop` lists your projects and databases.
+
+## What works today
+
+- **Connect** to a local emulator (found by itself), or to Google Cloud with gcloud credentials or
+  a service account key. Projects, databases and collections are listed for you. Google
+  connections are read-only; each carries the label you gave it.
+- **Explore** a collection in its own tab: add server filters, sort by clicking a header, search
+  within the loaded rows, tick rows and copy their IDs. Filters and sort are a draft until you run
+  them.
+- **Query** in SQL in Query Studio:
+  `SELECT * FROM orders WHERE status = 'paid' ORDER BY total DESC LIMIT 20`, subcollections,
+  collection groups, `COUNT`/`SUM`/`AVG`. The editor completes collection and field names and
+  underlines what Firestore cannot run, before anything is sent.
+- **Edit** a document as a draft (emulator connections only, for now): change, add or remove
+  values at any depth and of any type, with undo; review exactly which paths will be written;
+  commit. Drafts are kept on your computer until committed or discarded. If someone else changed
+  the document meanwhile, nothing is written and you see both versions side by side.
+- **Delete** a document after typing its ID, with Undo for the rest of the session.
+- **Page** through a collection or query, 50 at a time.
+- **Bulk edit or delete** the rows you tick: a dry run re-reads each one and shows what would
+  happen, you confirm by typing, and each document reports its own outcome. A bulk edit can be
+  reverted.
+- **Query builder**: build a query in boxes or write it as SQL; they are the same query. Export
+  it as Firebase JavaScript SDK code.
+- **Activity**: what this app wrote in the session, with before and after values.
+- **Saved queries**, kept on this computer per database, and a read-only list of the database's
+  **composite indexes**.
+- **Read** results in a typed grid and inspector that keep missing, null, empty and zero apart, with
+  the server's own read count for each run when it reports one.
+
+## What is not here yet
+
+Writes to Google Cloud databases (they are read-only until that is switched on), live updates,
+query tabs, Enterprise-edition pipelines, the Jev assistance and the settings sections for safety,
+privacy and keyboard. Nothing has been built or run on Windows or macOS yet. `PLAN.md` says, for
+every feature, what was proven and how, and what was not.
+
+## Layout
+
+| Crate | What it is |
+|---|---|
+| `ef-value` | Typed Firestore values, field paths, Firestore's ordering, the wire JSON form |
+| `ef-query` | SQL text parsed and checked into a typed query, and printed back |
+| `ef-core` | Pure rules: cell text, drafts and their writes, bulk verdicts, the builder form, SDK export, index definitions |
+| `ef-gcp` | The only crate that talks to Google: gRPC, credentials, discovery, indexes |
+| `ef-store` | Local settings in one SQLite file |
+| `ef-api` | The request and response vocabulary shared by the interface and the shells |
+| `ef-service` | Answers those requests: owns the connection and the store |
+| `ef-ui` | The interface: Leptos compiled to WebAssembly |
+| `ef-desktop` | The Tauri app |
+| `ef-web` | A loopback-only browser shell for development |
+
+`dev/` holds the emulator setup, the seed data, the editor bundle's source and the desktop check.
+The look and behaviour follow a separate design prototype; `design-specs/` holds the UX
+specification and brand kit.
+
+The lint wall (`Cargo.toml`, `clippy.toml`) holds the code to the Power of Ten and TigerStyle: no
+recursion, no `unwrap` outside tests, functions of at most 70 lines, bounded loops.

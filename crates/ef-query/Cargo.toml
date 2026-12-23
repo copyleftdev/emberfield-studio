@@ -1,0 +1,15 @@
+[package]
+name = "ef-query"
+description = "Firestore queries written as SQL: parsed, checked against what Firestore can run, and printed back. No network, builds for the browser."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ef-value = { workspace = true }
+sqlparser = { workspace = true }
+
+[lints]
+workspace = true

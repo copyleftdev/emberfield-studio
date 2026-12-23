@@ -1,0 +1,21 @@
+# Thresholds for the workspace lint wall. 70 lines is the Power of Ten function limit [P]
+# (Holzmann, "The Power of Ten", rule 4).
+too-many-lines-threshold = 70
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "time is passed in; shells read the clock at one marked place" },
+    { path = "std::time::Instant::now", reason = "time is passed in; shells read the clock at one marked place" },
+    { path = "std::hash::RandomState::new", reason = "OS randomness makes runs irreproducible" },
+    { path = "std::thread::spawn", reason = "no background work the caller does not own" },
+    { path = "std::env::var", reason = "configuration is passed in; shells read it at one marked place" },
+    { path = "std::process::Command::new", reason = "no subprocesses outside the marked discovery module" },
+]
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order is randomized; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "iteration order is randomized; use BTreeSet" },
+]

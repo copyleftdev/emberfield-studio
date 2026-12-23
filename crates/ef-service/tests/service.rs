@@ -1,0 +1,667 @@
+//! Witnesses for the service. The emulator ones need `EF_EMULATOR_HOST`; without it they skip.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::disallowed_methods,
+    unused_results,
+    reason = "test helpers; the emulator address comes from the environment"
+)]
+
+use ef_api::{Density, Environment, ErrorKind, Prefs, Request, Response, Theme};
+use ef_service::{Env, Service};
+use ef_store::Store;
+
+fn service(env: Env) -> Service {
+    Service::new(Store::in_memory().unwrap(), env)
+}
+
+fn host() -> Option<String> {
+    let host = std::env::var("EF_EMULATOR_HOST").ok();
+    if host.is_none() {
+        eprintln!("skipped: EF_EMULATOR_HOST is not set");
+    }
+    host
+}
+
+fn kind(response: &Response) -> ErrorKind {
+    match response {
+        Response::Error(error) => error.kind,
+        other => panic!("expected an error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn nothing_works_before_connecting_and_nothing_is_empty_by_mistake() {
+    let service = service(Env::default());
+    let scan = service
+        .handle(Request::Scan {
+            collection: "orders".into(),
+            limit: 50,
+        })
+        .await;
+    assert_eq!(kind(&scan), ErrorKind::NotConnected);
+    let list = service
+        .handle(Request::ListCollections {
+            parent: None,
+            page_token: None,
+        })
+        .await;
+    assert_eq!(kind(&list), ErrorKind::NotConnected);
+}
+
+#[tokio::test]
+async fn bad_requests_are_refused_by_the_service_itself() {
+    let service = service(Env::default());
+    for collection in [
+        "",
+        "orders/ord_1",
+        "/orders",
+        "orders//items",
+        "orders/ord_1/",
+    ] {
+        let scan = service
+            .handle(Request::Scan {
+                collection: collection.into(),
+                limit: 50,
+            })
+            .await;
+        assert_eq!(kind(&scan), ErrorKind::Invalid, "{collection:?}");
+    }
+    let zero = service
+        .handle(Request::Scan {
+            collection: "orders".into(),
+            limit: 0,
+        })
+        .await;
+    assert_eq!(kind(&zero), ErrorKind::Invalid);
+    let parent = Some("orders".to_owned());
+    let list = service
+        .handle(Request::ListCollections {
+            parent,
+            page_token: None,
+        })
+        .await;
+    assert_eq!(kind(&list), ErrorKind::Invalid);
+    assert!(
+        service
+            .handle_json("{\"op\":\"drop_everything\"}")
+            .await
+            .contains("\"invalid\"")
+    );
+}
+
+#[tokio::test]
+async fn prefs_default_then_persist() {
+    let service = service(Env::default());
+    let Response::Status(first) = service.handle(Request::Status).await else {
+        panic!()
+    };
+    assert_eq!(first.prefs, Prefs::default());
+    assert!(first.connection.is_none());
+    let prefs = Prefs {
+        theme: Theme::Light,
+        density: Density::Compact,
+    };
+    assert_eq!(
+        service.handle(Request::SetPrefs { prefs }).await,
+        Response::Done
+    );
+    let Response::Status(second) = service.handle(Request::Status).await else {
+        panic!()
+    };
+    assert_eq!(second.prefs, prefs);
+}
+
+#[tokio::test]
+async fn a_dead_emulator_is_unreachable_not_connected() {
+    let service = service(Env::default());
+    let connect = Request::ConnectEmulator {
+        host: "127.0.0.1:1".into(),
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    assert_eq!(kind(&service.handle(connect).await), ErrorKind::Unreachable);
+    let Response::Status(status) = service.handle(Request::Status).await else {
+        panic!()
+    };
+    assert!(status.connection.is_none());
+}
+
+#[tokio::test]
+async fn the_emulator_is_found_connected_listed_and_scanned() {
+    let Some(host) = host() else { return };
+    let env = Env {
+        emulator_host: Some(host.clone()),
+        project: None,
+        temp_dir: std::env::temp_dir(),
+        ..Env::default()
+    };
+    let service = service(env);
+    let Response::Status(status) = service.handle(Request::Status).await else {
+        panic!()
+    };
+    let found = status.emulators.iter().find(|e| e.host == host).unwrap();
+    // The hub file supplies the project the variable does not carry.
+    assert_eq!(
+        found.project.as_deref(),
+        Some("demo-emberfield"),
+        "{status:?}"
+    );
+
+    let connect = Request::ConnectEmulator {
+        host: host.clone(),
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    let Response::Status(status) = service.handle(connect).await else {
+        panic!()
+    };
+    let connection = status.connection.unwrap();
+    assert_eq!(connection.environment, Environment::Emulator);
+    assert!(
+        !connection.read_only,
+        "an emulator is the one place writes are allowed"
+    );
+
+    let list = service
+        .handle(Request::ListCollections {
+            parent: None,
+            page_token: None,
+        })
+        .await;
+    let Response::Collections(collections) = list else {
+        panic!("{list:?}")
+    };
+    assert!(collections.ids.contains(&"orders".to_owned()));
+
+    let scan = service
+        .handle(Request::Scan {
+            collection: "orders".into(),
+            limit: 50,
+        })
+        .await;
+    let Response::Page(page) = scan else {
+        panic!("{scan:?}")
+    };
+    let doc = page
+        .documents
+        .iter()
+        .find(|d| d.path == "orders/ord_91B7D")
+        .unwrap();
+    assert_eq!(
+        doc.fields["sequence"]["integerValue"],
+        "9223372036854775807"
+    );
+    assert!(doc.fields.contains_key("a.b"));
+    assert!(page.read_time.is_some());
+}
+
+#[tokio::test]
+async fn the_exchange_survives_json_and_disconnect_clears_the_connection() {
+    let Some(host) = host() else { return };
+    let service = service(Env::default());
+    let connect = Request::ConnectEmulator {
+        host,
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    assert!(matches!(service.handle(connect).await, Response::Status(_)));
+    // The whole exchange survives JSON, as the webview will see it.
+    let text = service
+        .handle_json(
+            &Request::Scan {
+                collection: "orders".into(),
+                limit: 1,
+            }
+            .to_json(),
+        )
+        .await;
+    let Response::Page(one) = Response::from_json(&text) else {
+        panic!("{text}")
+    };
+    assert_eq!(one.documents.len(), 1);
+
+    let Response::Status(after) = service.handle(Request::Disconnect).await else {
+        panic!()
+    };
+    assert!(after.connection.is_none());
+}
+
+/// Create `scratch/{id}` over the emulator's REST interface.
+async fn create(host: &str, id: &str) {
+    let url = format!(
+        "http://{host}/v1/projects/demo-emberfield/databases/(default)/documents/scratch/{id}"
+    );
+    let body = serde_json::json!({"fields": {"n": {"integerValue": "1"}}});
+    let reply = reqwest::Client::new()
+        .patch(url)
+        .bearer_auth("owner")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert!(reply.status().is_success());
+}
+
+#[tokio::test]
+async fn a_document_is_read_written_once_and_a_second_stale_write_is_a_conflict() {
+    let Some(host) = host() else { return };
+    create(&host, "s1").await;
+    let service = service(Env {
+        emulator_host: Some(host.clone()),
+        temp_dir: std::env::temp_dir(),
+        ..Env::default()
+    });
+    let write = |base: String| Request::WriteDocument {
+        path: "scratch/s1".into(),
+        writes: vec![set(&["n"], serde_json::json!({"integerValue": "2"}))],
+        base_update_time: base,
+    };
+    assert_eq!(
+        kind(&service.handle(write("2026-01-01T00:00:00Z".into())).await),
+        ErrorKind::NotConnected
+    );
+    let connect = Request::ConnectEmulator {
+        host,
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    assert!(matches!(service.handle(connect).await, Response::Status(_)));
+
+    let get = Request::GetDocument {
+        path: "scratch/s1".into(),
+    };
+    let Response::Document(Some(loaded)) = service.handle(get.clone()).await else {
+        panic!("expected the document");
+    };
+    let base = loaded.update_time.unwrap();
+    assert_eq!(
+        kind(&service.handle(write("yesterday".into())).await),
+        ErrorKind::Invalid
+    );
+    let Response::Written { update_time } = service.handle(write(base.clone())).await else {
+        panic!("expected a write");
+    };
+    assert!(update_time > base);
+    // The same base again: the document has moved on, so nothing is written.
+    assert_eq!(
+        kind(&service.handle(write(base)).await),
+        ErrorKind::Conflict
+    );
+    let Response::Document(Some(now)) = service.handle(get.clone()).await else {
+        panic!("expected the document");
+    };
+    assert_eq!(now.update_time, Some(update_time));
+    let missing = service
+        .handle(Request::GetDocument {
+            path: "scratch/none".into(),
+        })
+        .await;
+    assert_eq!(missing, Response::Document(None));
+}
+
+#[tokio::test]
+async fn one_key_is_written_by_path_and_a_deleted_document_can_be_put_back_once() {
+    let Some(host) = host() else { return };
+    create(&host, "s3").await;
+    let service = service(Env {
+        emulator_host: Some(host.clone()),
+        temp_dir: std::env::temp_dir(),
+        ..Env::default()
+    });
+    let connect = Request::ConnectEmulator {
+        host,
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    assert!(matches!(service.handle(connect).await, Response::Status(_)));
+    let get = Request::GetDocument {
+        path: "scratch/s3".into(),
+    };
+    let Response::Document(Some(loaded)) = service.handle(get.clone()).await else {
+        panic!("expected the document");
+    };
+
+    // One key of a map, by path: the write is refused if a path has an empty key.
+    let nested = |path: &[&str]| Request::WriteDocument {
+        path: "scratch/s3".into(),
+        writes: vec![set(path, serde_json::json!({"stringValue": "Salem"}))],
+        base_update_time: loaded.update_time.clone().unwrap(),
+    };
+    assert_eq!(
+        kind(&service.handle(nested(&["ship", ""])).await),
+        ErrorKind::Invalid
+    );
+    let Response::Written { update_time } = service.handle(nested(&["ship", "city"])).await else {
+        panic!("expected a write");
+    };
+    let Response::Document(Some(now)) = service.handle(get.clone()).await else {
+        panic!("expected the document");
+    };
+    assert_eq!(
+        serde_json::Value::Object(now.fields),
+        serde_json::json!({
+            "n": {"integerValue": "1"},
+            "ship": {"mapValue": {"fields": {"city": {"stringValue": "Salem"}}}},
+        })
+    );
+
+    // A delete with an old time is a conflict; with the current one the document goes.
+    let delete = |base: String| Request::DeleteDocument {
+        path: "scratch/s3".into(),
+        base_update_time: base,
+    };
+    assert_eq!(
+        kind(&service.handle(delete("2026-01-01T00:00:00Z".into())).await),
+        ErrorKind::Conflict
+    );
+    assert_eq!(
+        service.handle(delete(update_time)).await,
+        Response::Deleted { found_gone: false }
+    );
+    assert_eq!(service.handle(get.clone()).await, Response::Document(None));
+
+    // Put back what was deleted: only where there is no document.
+    let create = Request::CreateDocument {
+        path: "scratch/s3".into(),
+        fields: serde_json::from_value(serde_json::json!({"n": {"integerValue": "2"}})).unwrap(),
+    };
+    assert!(matches!(
+        service.handle(create.clone()).await,
+        Response::Written { .. }
+    ));
+    assert_eq!(kind(&service.handle(create).await), ErrorKind::Conflict);
+}
+
+fn set(path: &[&str], value: serde_json::Value) -> ef_api::FieldWrite {
+    ef_api::FieldWrite {
+        path: path.iter().map(|s| (*s).to_owned()).collect(),
+        value: Some(value),
+    }
+}
+
+#[tokio::test]
+async fn a_draft_is_kept_per_document_and_per_database_until_it_is_dropped() {
+    let Some(host) = host() else { return };
+    let service = service(Env {
+        emulator_host: Some(host.clone()),
+        temp_dir: std::env::temp_dir(),
+        ..Env::default()
+    });
+    let load = |path: &str| Request::LoadDraft { path: path.into() };
+    assert_eq!(
+        kind(&service.handle(load("scratch/s1")).await),
+        ErrorKind::NotConnected
+    );
+    let connect = |database: &str| Request::ConnectEmulator {
+        host: host.clone(),
+        project: "demo-emberfield".into(),
+        database: database.into(),
+    };
+    assert!(matches!(
+        service.handle(connect("(default)")).await,
+        Response::Status(_)
+    ));
+    assert_eq!(
+        service.handle(load("scratch/s1")).await,
+        Response::Draft(None)
+    );
+    let draft = ef_api::SavedDraft {
+        base_update_time: "2026-01-01T00:00:00Z".into(),
+        writes: vec![set(
+            &["n"],
+            serde_json::json!({"integerValue": "9007199254740993"}),
+        )],
+    };
+    let save = Request::SaveDraft {
+        path: "scratch/s1".into(),
+        draft: draft.clone(),
+    };
+    assert_eq!(service.handle(save).await, Response::Done);
+    assert_eq!(
+        service.handle(load("scratch/s1")).await,
+        Response::Draft(Some(draft))
+    );
+    assert_eq!(
+        service.handle(load("scratch/s2")).await,
+        Response::Draft(None)
+    );
+    // Another database of the same project does not see it.
+    assert!(matches!(
+        service.handle(connect("other")).await,
+        Response::Status(_)
+    ));
+    assert_eq!(
+        service.handle(load("scratch/s1")).await,
+        Response::Draft(None)
+    );
+    assert!(matches!(
+        service.handle(connect("(default)")).await,
+        Response::Status(_)
+    ));
+    let drop_it = Request::DropDraft {
+        path: "scratch/s1".into(),
+    };
+    assert_eq!(service.handle(drop_it).await, Response::Done);
+    assert_eq!(
+        service.handle(load("scratch/s1")).await,
+        Response::Draft(None)
+    );
+}
+
+#[tokio::test]
+async fn the_next_page_starts_after_the_last_row_and_a_written_limit_has_no_pages() {
+    let Some(host) = host() else { return };
+    let service = service(Env {
+        emulator_host: Some(host.clone()),
+        temp_dir: std::env::temp_dir(),
+        ..Env::default()
+    });
+    let connect = Request::ConnectEmulator {
+        host,
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    assert!(matches!(service.handle(connect).await, Response::Status(_)));
+    let run = |sql: &str, after: Option<ef_api::Document>| Request::RunQuery {
+        sql: sql.into(),
+        default_limit: 2,
+        after,
+    };
+    let sql = "SELECT * FROM orders ORDER BY total DESC";
+    let mut seen = Vec::new();
+    let mut after = None;
+    for _ in 0..4 {
+        let Response::Query(page) = service.handle(run(sql, after.take())).await else {
+            panic!("expected a page");
+        };
+        seen.extend(page.documents.iter().map(|d| d.path.clone()));
+        if page.documents.len() < 2 {
+            break;
+        }
+        after = page.documents.into_iter().last();
+    }
+    let Response::Query(whole) = service
+        .handle(Request::RunQuery {
+            sql: sql.into(),
+            default_limit: 50,
+            after: None,
+        })
+        .await
+    else {
+        panic!("expected the whole result");
+    };
+    let all: Vec<String> = whole.documents.iter().map(|d| d.path.clone()).collect();
+    assert!(
+        all.len() > 2,
+        "the seed has too few orders to page: {all:?}"
+    );
+    assert_eq!(seen, all);
+
+    let last = whole.documents.into_iter().last();
+    let limited = run("SELECT * FROM orders LIMIT 2", last.clone());
+    assert_eq!(kind(&service.handle(limited).await), ErrorKind::Invalid);
+    let narrow = run(
+        "SELECT status FROM orders ORDER BY total",
+        last.map(|mut d| {
+            d.fields.remove("total");
+            d
+        }),
+    );
+    assert_eq!(kind(&service.handle(narrow).await), ErrorKind::Invalid);
+}
+
+#[tokio::test]
+async fn a_bulk_write_reports_each_document_and_is_checked_before_it_is_sent() {
+    use ef_api::{BulkItem, BulkState};
+    let Some(host) = host() else { return };
+    for id in ["k1", "k2"] {
+        create(&host, id).await;
+    }
+    let service = service(Env {
+        emulator_host: Some(host.clone()),
+        temp_dir: std::env::temp_dir(),
+        ..Env::default()
+    });
+    let connect = Request::ConnectEmulator {
+        host,
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    assert!(matches!(service.handle(connect).await, Response::Status(_)));
+    let paths = vec![
+        "scratch/k1".to_owned(),
+        "scratch/none".to_owned(),
+        "scratch/k2".to_owned(),
+    ];
+    let Response::Documents(read) = service.handle(Request::GetDocuments { paths }).await else {
+        panic!("expected documents");
+    };
+    assert_eq!(
+        read.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    let time = |index: usize| read[index].as_ref().unwrap().update_time.clone().unwrap();
+    let item = |path: &str, base: String, delete: bool| BulkItem {
+        path: path.into(),
+        base_update_time: base,
+        writes: (!delete).then(|| vec![set(&["n"], serde_json::json!({"integerValue": "5"}))]),
+    };
+    let bulk = |items| Request::BulkWrite { items };
+    // Refused before anything is sent: a path twice, a bad time, nothing at all.
+    let twice = vec![
+        item("scratch/k1", time(0), false),
+        item("scratch/k1", time(0), true),
+    ];
+    assert_eq!(kind(&service.handle(bulk(twice)).await), ErrorKind::Invalid);
+    let bad = vec![item("scratch/k1", "yesterday".into(), false)];
+    assert_eq!(kind(&service.handle(bulk(bad)).await), ErrorKind::Invalid);
+    assert_eq!(
+        kind(&service.handle(bulk(Vec::new())).await),
+        ErrorKind::Invalid
+    );
+
+    // k1 is updated; k2 is planned against an old time and is left alone.
+    let mixed = vec![
+        item("scratch/k1", time(0), false),
+        item("scratch/k2", "2026-01-01T00:00:00Z".into(), true),
+    ];
+    let Response::Bulk(results) = service.handle(bulk(mixed)).await else {
+        panic!("expected results");
+    };
+    assert_eq!(results[0].state, BulkState::Applied);
+    assert!(
+        results[0]
+            .update_time
+            .as_ref()
+            .is_some_and(|t| *t > time(0))
+    );
+    assert_eq!(results[1].state, BulkState::Conflict);
+    let get = Request::GetDocument {
+        path: "scratch/k2".into(),
+    };
+    assert!(matches!(
+        service.handle(get).await,
+        Response::Document(Some(_))
+    ));
+}
+
+#[tokio::test]
+async fn saved_queries_are_kept_by_name_per_database_and_an_emulator_keeps_no_indexes() {
+    let Some(host) = host() else { return };
+    let service = service(Env {
+        emulator_host: Some(host.clone()),
+        temp_dir: std::env::temp_dir(),
+        ..Env::default()
+    });
+    assert_eq!(
+        kind(&service.handle(Request::ListQueries).await),
+        ErrorKind::NotConnected
+    );
+    let connect = |database: &str| Request::ConnectEmulator {
+        host: host.clone(),
+        project: "demo-emberfield".into(),
+        database: database.into(),
+    };
+    let save = |name: &str, sql: &str| Request::SaveQuery {
+        name: name.into(),
+        sql: sql.into(),
+    };
+    let names = |response: Response| match response {
+        Response::Queries(queries) => queries
+            .into_iter()
+            .map(|q| format!("{}={}", q.name, q.sql))
+            .collect::<Vec<_>>(),
+        other => panic!("expected queries, got {other:?}"),
+    };
+    assert!(matches!(
+        service.handle(connect("(default)")).await,
+        Response::Status(_)
+    ));
+    assert!(names(service.handle(Request::ListQueries).await).is_empty());
+    assert_eq!(
+        kind(&service.handle(save("  ", "SELECT * FROM a")).await),
+        ErrorKind::Invalid
+    );
+    assert_eq!(
+        kind(&service.handle(save("x", " ")).await),
+        ErrorKind::Invalid
+    );
+    drop(service.handle(save("paid", "SELECT * FROM orders")).await);
+    drop(service.handle(save("Big", "SELECT * FROM b")).await);
+    // The same name again replaces; the list is by name whatever the case.
+    let listed = names(
+        service
+            .handle(save(" paid ", "SELECT * FROM orders LIMIT 5"))
+            .await,
+    );
+    assert_eq!(
+        listed,
+        ["Big=SELECT * FROM b", "paid=SELECT * FROM orders LIMIT 5"]
+    );
+
+    // Another database of the same project has its own list.
+    assert!(matches!(
+        service.handle(connect("other")).await,
+        Response::Status(_)
+    ));
+    assert!(names(service.handle(Request::ListQueries).await).is_empty());
+    assert!(matches!(
+        service.handle(connect("(default)")).await,
+        Response::Status(_)
+    ));
+    let left = names(
+        service
+            .handle(Request::DeleteQuery { name: "Big".into() })
+            .await,
+    );
+    assert_eq!(left, ["paid=SELECT * FROM orders LIMIT 5"]);
+    assert_eq!(names(service.handle(Request::ListQueries).await), left);
+
+    match service.handle(Request::ListIndexes).await {
+        Response::Indexes(list) => assert!(!list.kept && list.indexes.is_empty()),
+        other => panic!("expected an index list, got {other:?}"),
+    }
+}

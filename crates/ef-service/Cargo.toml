@@ -1,0 +1,32 @@
+[package]
+name = "ef-service"
+description = "Answers ef-api requests: owns the connection and the store. Shared by the desktop shell and its tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ef-api = { workspace = true }
+ef-core = { workspace = true }
+ef-gcp = { workspace = true }
+ef-store = { workspace = true }
+ef-value = { workspace = true }
+ef-query = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time", "net"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }
+axum = { workspace = true, features = ["json", "query", "form", "http2"] }
+http-body-util = { workspace = true }
+reqwest = { workspace = true, features = ["http2"] }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+aws-lc-rs = { workspace = true }
+
+[lints]
+workspace = true

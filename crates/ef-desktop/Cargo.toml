@@ -1,0 +1,25 @@
+[package]
+name = "ef-desktop"
+description = "The desktop app: the UI bundle in a Tauri window, with the service behind one command."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "emberfield"
+path = "src/main.rs"
+
+[dependencies]
+ef-service = { workspace = true }
+ef-api = { workspace = true }
+ef-store = { workspace = true }
+keyring = { workspace = true }
+tauri = { workspace = true }
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[lints]
+workspace = true

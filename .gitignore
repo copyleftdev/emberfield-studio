@@ -1,0 +1,11 @@
+/target/
+/crates/ef-ui/dist/
+*.env
+.venv/
+__pycache__/
+node_modules/
+*-debug.log
+.playwright-mcp/
+/dev/emulator/*.log
+# Written by the Tauri build.
+/crates/ef-desktop/gen/

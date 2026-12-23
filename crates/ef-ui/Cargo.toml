@@ -1,0 +1,22 @@
+[package]
+name = "ef-ui"
+description = "The Emberfield interface: Leptos components compiled to WebAssembly, shared by every shell."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ef-api = { workspace = true }
+ef-core = { workspace = true }
+ef-value = { workspace = true }
+ef-query = { workspace = true }
+serde_json = { workspace = true }
+leptos = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+
+[lints]
+workspace = true

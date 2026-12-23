@@ -1,0 +1,26 @@
+{
+  "brand": {
+    "name": "Emberfield",
+    "descriptor": "Firestore Studio",
+    "tagline": "Your data, in focus.",
+    "color": {
+      "obsidian": "#101318",
+      "graphite": "#20262E",
+      "ember": "#F5A15C",
+      "burntOrange": "#DD7036",
+      "copper": "#A84321",
+      "ivory": "#F2F4F6",
+      "slate": "#8794A4"
+    },
+    "wordmark": {
+      "fontSource": "Inter Bold",
+      "trackingAt60px": -2.1,
+      "outlined": true
+    },
+    "descriptorText": {
+      "fontSource": "Inter Regular",
+      "trackingAt12px": 2.5,
+      "outlined": true
+    }
+  }
+}
