@@ -21,8 +21,10 @@ mod editor_review;
 mod explorer;
 mod filter;
 mod icons;
+mod import;
 mod indexes;
 mod inspector;
+mod live;
 pub mod model;
 mod onboarding;
 mod palette;
@@ -32,6 +34,7 @@ mod runs;
 mod saved;
 mod settings;
 mod shell;
+mod tree;
 
 use leptos::prelude::*;
 use model::App;
@@ -52,10 +55,22 @@ fn Root() -> impl IntoView {
     });
     // Whenever a connection appears, by connecting or because the shell already had one when the
     // window opened, list its collections.
-    let connected = Memo::new(move |_| app.connected());
+    // Switching to another database is a new connection too: the memo holds which one it is.
+    let connected = Memo::new(move |_| {
+        app.status.with(|status| {
+            let live = status.as_ref()?.connection.as_ref()?;
+            Some((
+                live.account.clone(),
+                live.endpoint.clone(),
+                live.project.clone(),
+                live.database.clone(),
+            ))
+        })
+    });
     let _effect = Effect::new(move |_| {
-        if connected.get() {
+        if connected.with(Option::is_some) {
             app.load_collections();
+            app.probe_indexes();
         }
     });
     view! {

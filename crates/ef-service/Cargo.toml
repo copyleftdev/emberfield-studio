@@ -17,11 +17,12 @@ ef-query = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { workspace = true }
-tokio = { workspace = true, features = ["sync", "time", "net"] }
+tokio = { workspace = true, features = ["sync", "time", "net", "rt"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
 axum = { workspace = true, features = ["json", "query", "form", "http2"] }
+ef-fake = { workspace = true }
 http-body-util = { workspace = true }
 reqwest = { workspace = true, features = ["http2"] }
 serde_json = { workspace = true }

@@ -217,7 +217,9 @@ fn Head(count: Memo<usize>, deleting: RwSignal<u32>) -> impl IntoView {
             "This connection is read-only"
         }
     };
+    let tree = crate::tree::TreeDelete::new();
     view! {
+        <crate::tree::TreeDialog tree />
         <div class="ed-head">
             <div class="ed-title">
                 {icon(Icon::FileJson)}
@@ -228,6 +230,18 @@ fn Head(count: Memo<usize>, deleting: RwSignal<u32>) -> impl IntoView {
                         app.say("Document path copied");
                     }>
                     {icon(Icon::Copy)}
+                </button>
+                <button id="copy-json" class="btn quiet small" title="Copy the fields as typed JSON, every type explicit"
+                    on:click=move |_| {
+                        let text = app.editor.with_untracked(|e| {
+                            e.as_ref().map(|doc| ef_value::encode_pretty(&Value::Map(shown(doc).clone())))
+                        });
+                        if let Some(text) = text {
+                            bridge::copy_text(&text);
+                            app.say("Document copied as typed JSON");
+                        }
+                    }>
+                    {icon(Icon::FileJson)} "Copy as JSON"
                 </button>
                 <Show when=move || drafting(app) fallback=|| view! {
                     <span class="chip ro">{icon(Icon::Lock)} "Viewing · read-only"</span>
@@ -248,6 +262,23 @@ fn Head(count: Memo<usize>, deleting: RwSignal<u32>) -> impl IntoView {
                         }>
                         {icon(Icon::Trash)} "Delete"
                     </button>
+                    <details class="more" id="more-actions">
+                        <summary class="btn icon" aria-label="More document actions" title="More document actions">
+                            {icon(Icon::Ellipsis)}
+                        </summary>
+                        <div class="more-menu" role="menu">
+                            <button role="menuitem" on:click=move |_| {
+                                bridge::copy_text(&path());
+                                app.say("Document path copied");
+                            }>
+                                {icon(Icon::Copy)} "Copy path"
+                            </button>
+                            <button role="menuitem" id="tree-open" class="danger" disabled=move || !app.writable()
+                                title=why on:click=move |_| tree.open(app)>
+                                {icon(Icon::Trash)} "Delete with subcollections…"
+                            </button>
+                        </div>
+                    </details>
                     <button id="start-draft" class="btn primary" disabled=move || !app.writable()
                         title=why on:click=move |_| app.start_draft()>
                         {icon(Icon::Pencil)} "Start draft"

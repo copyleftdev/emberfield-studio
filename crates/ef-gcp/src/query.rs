@@ -193,7 +193,7 @@ fn cursor_after(orders: &[ef_query::Order], after: &Document) -> Result<pb::Curs
 /// The parent resource and the `StructuredQuery` for `query`. With `after`, the query is sent
 /// with its full order written out and starts after that document; its `OFFSET` is not applied
 /// again.
-fn structured(
+pub(crate) fn structured(
     query: &Query,
     target: &Target,
     limit: Option<i32>,

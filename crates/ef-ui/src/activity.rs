@@ -17,6 +17,7 @@ pub(crate) enum Kind {
     BulkEdit,
     BulkRevert,
     BulkDelete,
+    TreeDelete,
 }
 
 impl Kind {
@@ -28,11 +29,15 @@ impl Kind {
             Self::BulkEdit => "Bulk field edit",
             Self::BulkRevert => "Bulk revert",
             Self::BulkDelete => "Bulk delete",
+            Self::TreeDelete => "Delete with subcollections",
         }
     }
 
     const fn removes(self) -> bool {
-        matches!(self, Self::Delete | Self::Restore | Self::BulkDelete)
+        matches!(
+            self,
+            Self::Delete | Self::Restore | Self::BulkDelete | Self::TreeDelete
+        )
     }
 }
 

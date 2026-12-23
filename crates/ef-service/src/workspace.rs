@@ -17,6 +17,13 @@ impl Service {
     pub(crate) async fn workspace(&self, request: Request) -> Response {
         match request {
             Request::ListIndexes => self.list_indexes().await,
+            Request::ListTree { path } => self.list_tree(path).await,
+            Request::Watch { sql, default_limit } => self.watch(&sql, default_limit).await,
+            Request::PollWatch => self.poll_watch().await,
+            Request::Unwatch => self.unwatch().await,
+            Request::ScanProjects { account } => self.scan_projects(account).await,
+            Request::ImportConnections { items } => self.import_connections(items).await,
+            Request::RemoveConnection { item } => self.remove_connection(&item).await,
             Request::ListQueries => self.list_queries().await,
             Request::SaveQuery { name, sql } => self.save_query(&name, sql).await,
             Request::DeleteQuery { name } => self.delete_query(&name).await,

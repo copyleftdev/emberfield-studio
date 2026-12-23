@@ -283,6 +283,10 @@ pub struct App {
     pub checked: RwSignal<BTreeSet<String>>,
     /// Whether the inspector is shown.
     pub inspector: RwSignal<bool>,
+    /// Whether the navigation is shown on a narrow window, where it is an overlay.
+    pub nav_open: RwSignal<bool>,
+    /// Whether Google refused to list this database's indexes.
+    pub indexes_denied: RwSignal<bool>,
     /// A short confirmation to show for a moment.
     pub toast: RwSignal<Option<String>>,
     /// The query runs of this session, newest first.
@@ -310,12 +314,18 @@ pub struct App {
     pub editor_error: RwSignal<Option<ApiError>>,
     /// Whether the editor is reading or committing.
     pub editor_busy: RwSignal<bool>,
+    /// What checking the server after an unanswered write found, when it was not an error.
+    pub editor_note: RwSignal<Option<String>>,
     /// The open tabs: Query Studio's slot first, then one per collection.
     slots: RwSignal<Vec<Slot>>,
     /// The slot in front.
     active: RwSignal<usize>,
     /// The explorer tab to come back to from another region.
     explorer_tab: RwSignal<Option<usize>>,
+    /// Live updates for the query on screen.
+    pub(crate) live: crate::live::Live,
+    /// The Query Studio tab to come back to. The first one always exists.
+    query_tab: RwSignal<usize>,
 }
 
 impl App {
@@ -341,6 +351,8 @@ impl App {
             find: RwSignal::new(String::new()),
             checked: RwSignal::new(BTreeSet::new()),
             inspector: RwSignal::new(true),
+            nav_open: RwSignal::new(false),
+            indexes_denied: RwSignal::new(false),
             toast: RwSignal::new(None),
             activity: RwSignal::new(Vec::new()),
             saved: RwSignal::new(Vec::new()),
@@ -354,9 +366,12 @@ impl App {
             editor: RwSignal::new(None),
             editor_error: RwSignal::new(None),
             editor_busy: RwSignal::new(false),
+            editor_note: RwSignal::new(None),
             slots: RwSignal::new(vec![Slot::default()]),
             active: RwSignal::new(QUERY_SLOT),
             explorer_tab: RwSignal::new(None),
+            query_tab: RwSignal::new(QUERY_SLOT),
+            live: crate::live::Live::new(),
         }
     }
 
@@ -417,8 +432,36 @@ impl App {
         });
     }
 
+    /// Ask whether this account may list the database's indexes, to mark the navigation entry.
+    /// One metadata request per connection; no index is shown from it.
+    pub fn probe_indexes(self) {
+        self.indexes_denied.set(false);
+        leptos::task::spawn_local(async move {
+            if let Response::Error(error) = crate::bridge::call(&Request::ListIndexes).await {
+                self.indexes_denied
+                    .set(error.kind == ErrorKind::PermissionDenied);
+            }
+        });
+    }
+
+    /// Connect somewhere else: everything loaded through the present connection goes first.
+    pub fn switch_to(self, request: Request) {
+        self.reset_workspace();
+        self.send(request);
+    }
+
     /// Drop the connection and everything loaded through it.
     pub fn disconnect(self) {
+        self.reset_workspace();
+        leptos::task::spawn_local(async move {
+            self.take_status(crate::bridge::call(&Request::Disconnect).await);
+        });
+    }
+
+    /// Forget everything loaded through the connection.
+    fn reset_workspace(self) {
+        self.live.stop();
+        self.live.clear_marks();
         self.collections.set(Vec::new());
         self.sql.set(String::new());
         self.current.set(None);
@@ -433,6 +476,7 @@ impl App {
         self.slots.set(vec![Slot::default()]);
         self.active.set(QUERY_SLOT);
         self.explorer_tab.set(None);
+        self.query_tab.set(QUERY_SLOT);
         self.activity.set(Vec::new());
         self.saved.set(Vec::new());
         self.runs.set(Vec::new());
@@ -442,9 +486,6 @@ impl App {
         self.editor_error.set(None);
         self.deleted.set(None);
         self.region.set(Region::Explorer);
-        leptos::task::spawn_local(async move {
-            self.take_status(crate::bridge::call(&Request::Disconnect).await);
-        });
     }
 
     /// List the root collections.
@@ -471,6 +512,9 @@ impl App {
         if from == index {
             return;
         }
+        // A watch belongs to the rows it was started on.
+        self.live.stop();
+        self.live.clear_marks();
         // An answer still on its way belongs to the tab that asked; it is dropped.
         self.run.update(|n| *n += 1);
         self.busy.set(false);
@@ -512,8 +556,9 @@ impl App {
 
     /// Bring a part of the workbench forward, with the tab it last showed.
     pub fn go(self, region: Region) {
+        self.nav_open.set(false);
         match region {
-            Region::Query => self.activate(QUERY_SLOT),
+            Region::Query => self.activate(self.query_tab.get_untracked()),
             Region::Explorer => {
                 if let Some(tab) = self.explorer_tab.get_untracked() {
                     self.activate(tab);
@@ -574,7 +619,7 @@ impl App {
             match before {
                 Some(other) => self.show_tab(other),
                 None => {
-                    self.activate(QUERY_SLOT);
+                    self.activate(self.query_tab.get_untracked());
                     self.clear_front();
                 }
             }
@@ -588,6 +633,93 @@ impl App {
         let shift = |at: usize| if at > index { at - 1 } else { at };
         self.active.update(|at| *at = shift(*at));
         self.explorer_tab.update(|tab| *tab = tab.map(shift));
+        self.query_tab.update(|at| *at = shift(*at));
+    }
+
+    /// The Query Studio tabs: slot number and the query text each was left with.
+    #[must_use]
+    pub fn query_tabs(self) -> Vec<(usize, String)> {
+        let front = self.active.get();
+        let live = self.sql.get();
+        self.slots.with(|slots| {
+            slots
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| slot.collection.is_none())
+                .map(|(index, slot)| {
+                    // The tab in front keeps its text in the editor, not in its slot.
+                    let sql = if index == front {
+                        live.clone()
+                    } else {
+                        slot.sql.clone()
+                    };
+                    (index, sql)
+                })
+                .collect()
+        })
+    }
+
+    /// The Query Studio tab in front.
+    #[must_use]
+    pub fn front_query_tab(self) -> usize {
+        self.query_tab.get()
+    }
+
+    /// Bring a Query Studio tab forward.
+    pub fn show_query_tab(self, index: usize) {
+        self.query_tab.set(index);
+        self.activate(index);
+        // Setting the region again would rebuild Query Studio, and its editor with it.
+        if self.region.get_untracked() != Region::Query {
+            self.region.set(Region::Query);
+        }
+    }
+
+    /// Open an empty Query Studio tab. The most at once is a bound on the strip's width.
+    pub fn new_query_tab(self) {
+        const MAX_QUERY_TABS: usize = 12;
+        if self.query_tabs().len() >= MAX_QUERY_TABS {
+            return self.say("Close a query tab first: twelve are open.");
+        }
+        let mut index = QUERY_SLOT;
+        self.slots.update(|slots| {
+            slots.push(Slot::default());
+            index = slots.len() - 1;
+        });
+        self.show_query_tab(index);
+    }
+
+    /// Close a Query Studio tab; the one before it comes forward. The first tab stays.
+    pub fn close_query_tab(self, index: usize) {
+        let is_query = self.slots.with_untracked(|slots| {
+            slots
+                .get(index)
+                .is_some_and(|slot| slot.collection.is_none())
+        });
+        if index == QUERY_SLOT || !is_query {
+            return;
+        }
+        if self.query_tab.get_untracked() == index {
+            let before = self
+                .query_tabs()
+                .into_iter()
+                .map(|(other, _)| other)
+                .rfind(|other| *other < index)
+                .unwrap_or(QUERY_SLOT);
+            self.query_tab.set(before);
+            if self.active.get_untracked() == index {
+                self.activate(before);
+            }
+        }
+        self.slots.update(|slots| {
+            if index < slots.len() {
+                drop(slots.remove(index));
+            }
+        });
+        let shift = |at: usize| if at > index { at - 1 } else { at };
+        self.active.update(|at| *at = shift(*at));
+        self.explorer_tab.update(|tab| *tab = tab.map(shift));
+        self.query_tab.update(|at| *at = shift(*at));
     }
 
     /// Leave the explorer with no tab in front. Query Studio's own state stays in its slot.
@@ -669,6 +801,16 @@ impl App {
         self.toast.set(Some(message.to_owned()));
     }
 
+    /// Stop waiting for the run in flight. The request is not withdrawn: Firestore may still
+    /// finish it, and whatever it answers is dropped.
+    pub fn stop_waiting(self) {
+        if self.busy.get_untracked() {
+            self.run.update(|n| *n += 1);
+            self.busy.set(false);
+            self.say("Stopped waiting. The query may still finish on the server.");
+        }
+    }
+
     /// Run the query in the editor from its first page. Text with problems is not sent; the
     /// editor shows them. If another run starts before this one answers, this answer is dropped.
     pub fn run_query(self) {
@@ -737,6 +879,8 @@ impl App {
             self.loaded.set(None);
         }
         self.current.set(collection_of(&query));
+        self.live.stop();
+        self.live.clear_marks();
         self.busy.set(true);
         self.run.update(|n| *n += 1);
         let run = self.run.get_untracked();

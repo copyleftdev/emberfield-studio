@@ -11,6 +11,7 @@ members = [
     "crates/ef-ui",
     "crates/ef-web",
     "crates/ef-desktop",
+    "crates/ef-fake",
 ]
 
 [workspace.package]
@@ -29,6 +30,8 @@ ef-gcp = { path = "crates/ef-gcp" }
 ef-store = { path = "crates/ef-store" }
 ef-service = { path = "crates/ef-service" }
 ef-ui = { path = "crates/ef-ui" }
+ef-fake = { path = "crates/ef-fake" }
+tokio-stream = { version = "0.1.19", default-features = false }
 
 # Third-party, pinned exactly. float_roundtrip: without it serde_json parses some doubles one bit
 # off (caught by ef-value/tests/value.rs, seed 1), which would change a value in the source editor.
@@ -40,9 +43,10 @@ sqlparser = { version = "=0.64.0", default-features = false, features = ["std"] 
 base64 = { version = "=0.23.1", default-features = false, features = ["std"] }
 # Generated tonic clients for google.firestore.v1 and admin.v1. rustls with bundled roots: no system
 # OpenSSL on any platform.
-gcloud-sdk = { version = "=0.34.2", default-features = false, features = ["google-firestore-v1", "google-firestore-admin-v1", "tls-webpki-roots", "auth-default-crypto"] }
+gcloud-sdk = { version = "=0.34.2", default-features = false, features = ["google-firestore-v1", "google-firestore-admin-v1", "google-cloud-resourcemanager-v3", "tls-webpki-roots", "auth-default-crypto"] }
 tonic = { version = "=0.14.11", default-features = false, features = ["transport", "codegen", "tls-aws-lc", "tls-webpki-roots"] }
 prost-types = { version = "=0.14.6" }
+prost = { version = "=0.14.6" }
 tokio = { version = "=1.55.0", default-features = false }
 # SQLite compiled in (no system library); rusqlite_migration 2.9 requires rusqlite 0.43.
 rusqlite = { version = "=0.43.0", features = ["bundled"] }

@@ -1,13 +1,23 @@
 //! A Google account, a person's or a service account's: what it can see, and connections made with it.
 //!
-//! Discovery is two REST calls: the projects the account can see (Resource Manager) and the
-//! Firestore databases in one project (the Firestore admin API). Both return names and settings
-//! only, never document data.
+//! Discovery goes through Google's own typed gRPC clients: the projects the account can see
+//! (Resource Manager `SearchProjects`), the Firestore databases in one project and a database's
+//! indexes (the Firestore admin service). All return names and settings only, never document
+//! data.
 
 use crate::auth::{Clock, Credential, Endpoints, TokenSource};
-use crate::{Client, Error, Failure, Target};
+use crate::client::{channel_to, header};
+use crate::{Client, Error, Target};
+use gcloud_sdk::google::cloud::resourcemanager::v3::{
+    self as resourcemanager, projects_client::ProjectsClient,
+};
+use gcloud_sdk::google::firestore::admin::v1::{
+    self as admin, firestore_admin_client::FirestoreAdminClient,
+};
 use std::sync::Arc;
+use tokio::sync::Mutex;
 use tokio::time::Duration;
+use tonic::transport::Channel;
 
 /// A project the account can see.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,37 +94,62 @@ pub struct Indexes {
     pub partial: bool,
 }
 
-fn index_from(json: &serde_json::Value) -> Option<Index> {
-    let text = |value: &serde_json::Value, name: &str| {
-        value
-            .get(name)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
+fn index_from(index: admin::Index) -> Option<Index> {
+    use admin::index::index_field::{ArrayConfig, Order, ValueMode};
     // projects/{p}/databases/{d}/collectionGroups/{collection}/indexes/{id}
-    let name = text(json, "name");
-    let collection = name.rsplit('/').nth(2).filter(|c| !c.is_empty())?;
-    let listed = json.get("fields").and_then(serde_json::Value::as_array);
-    let fields = listed
-        .into_iter()
-        .flatten()
+    let collection = index
+        .name
+        .rsplit('/')
+        .nth(2)
+        .filter(|c| !c.is_empty())?
+        .to_owned();
+    let fields = index
+        .fields
+        .iter()
         .map(|field| IndexField {
-            path: text(field, "fieldPath"),
-            mode: if field.get("vectorConfig").is_some() {
-                "VECTOR".to_owned()
-            } else if field.get("arrayConfig").is_some() {
-                text(field, "arrayConfig")
-            } else {
-                text(field, "order")
+            path: field.field_path.clone(),
+            mode: match &field.value_mode {
+                Some(ValueMode::Order(order)) => Order::try_from(*order)
+                    .map_or("ORDER_UNSPECIFIED", |order| order.as_str_name())
+                    .to_owned(),
+                Some(ValueMode::ArrayConfig(config)) => ArrayConfig::try_from(*config)
+                    .map_or("ARRAY_CONFIG_UNSPECIFIED", |config| config.as_str_name())
+                    .to_owned(),
+                Some(ValueMode::VectorConfig(_)) => "VECTOR".to_owned(),
+                Some(ValueMode::SearchConfig(_)) => "SEARCH".to_owned(),
+                None => String::new(),
             },
         })
         .collect();
     Some(Index {
-        collection: collection.to_owned(),
-        scope: text(json, "queryScope"),
-        state: text(json, "state"),
+        collection,
+        scope: index.query_scope().as_str_name().to_owned(),
+        state: index.state().as_str_name().to_owned(),
         fields,
+    })
+}
+
+fn database_from(database: &admin::Database) -> Option<Database> {
+    use admin::database::{DatabaseEdition, DatabaseType};
+    let id = database
+        .name
+        .rsplit('/')
+        .next()
+        .filter(|id| !id.is_empty())?;
+    Some(Database {
+        id: id.to_owned(),
+        mode: match DatabaseType::try_from(database.r#type) {
+            Ok(DatabaseType::FirestoreNative) => DatabaseMode::Native,
+            Ok(DatabaseType::DatastoreMode) => DatabaseMode::DatastoreMode,
+            Ok(other) => DatabaseMode::Other(other.as_str_name().to_owned()),
+            Err(_) => DatabaseMode::Other(format!("type {}", database.r#type)),
+        },
+        edition: match DatabaseEdition::try_from(database.database_edition) {
+            Ok(DatabaseEdition::Standard) => Edition::Standard,
+            Ok(DatabaseEdition::Enterprise) => Edition::Enterprise,
+            _ => Edition::Unknown,
+        },
+        location: database.location_id.clone(),
     })
 }
 
@@ -137,9 +172,12 @@ pub struct Projects {
 /// A signed-in account.
 #[derive(Debug, Clone)]
 pub struct Google {
-    http: reqwest::Client,
     endpoints: Endpoints,
     tokens: Arc<TokenSource>,
+    /// The channel to Resource Manager, opened on first use.
+    resource: Arc<Mutex<Option<Channel>>>,
+    /// The channel to the Firestore admin service, opened on first use.
+    admin: Arc<Mutex<Option<Channel>>>,
 }
 
 impl Google {
@@ -163,9 +201,10 @@ impl Google {
             clock,
         ));
         Ok(Self {
-            http,
             endpoints,
             tokens,
+            resource: Arc::default(),
+            admin: Arc::default(),
         })
     }
 
@@ -179,83 +218,70 @@ impl Google {
         self.tokens.credential().quota_project()
     }
 
-    async fn get(&self, url: &str, query: &[(&str, &str)]) -> Result<serde_json::Value, Error> {
-        let token = self.tokens.token().await?;
-        let mut request = self
-            .http
-            .get(url)
-            .timeout(DISCOVERY_TIMEOUT)
-            .query(query)
-            .bearer_auth(token);
-        if let Some(project) = self.quota_project() {
-            request = request.header("x-goog-user-project", project);
+    /// The channel kept in `slot`, opened to `endpoint` on first use.
+    async fn channel(slot: &Mutex<Option<Channel>>, endpoint: &str) -> Result<Channel, Error> {
+        let mut kept = slot.lock().await;
+        if let Some(channel) = kept.as_ref() {
+            return Ok(channel.clone());
         }
-        let reply = request
-            .send()
-            .await
-            .map_err(|e| Error::Connect(e.to_string()))?;
-        let status = reply.status();
-        let json: serde_json::Value = reply
-            .json()
-            .await
-            .map_err(|e| Error::Connect(format!("the answer was not JSON: {e}")))?;
-        if status.is_success() {
-            return Ok(json);
-        }
-        let message = json
-            .pointer("/error/message")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("no detail given")
-            .to_owned();
-        let failure = match status.as_u16() {
-            401 => Failure::Unauthenticated,
-            403 => Failure::PermissionDenied,
-            404 => Failure::NotFound,
-            400 => Failure::InvalidArgument,
-            429 => Failure::ResourceExhausted,
-            500..=599 => Failure::Unavailable,
-            _ => Failure::Other,
-        };
-        Err(Error::Status { failure, message })
+        let channel = channel_to(endpoint).await?;
+        *kept = Some(channel.clone());
+        Ok(channel)
     }
 
-    /// The active projects this account can see, by ID.
+    /// A discovery request: who is asking, the quota project if the credential names one, the
+    /// routing header Google's front end reads, and a time limit.
+    async fn request<T>(
+        &self,
+        message: T,
+        routing: Option<&str>,
+    ) -> Result<tonic::Request<T>, Error> {
+        let mut request = tonic::Request::new(message);
+        request.set_timeout(DISCOVERY_TIMEOUT);
+        let token = self.tokens.token().await?;
+        let metadata = request.metadata_mut();
+        drop(metadata.insert("authorization", header(&format!("Bearer {token}"))?));
+        if let Some(project) = self.quota_project() {
+            drop(metadata.insert("x-goog-user-project", header(project)?));
+        }
+        if let Some(parent) = routing {
+            let value = format!("parent={}", parent.replace('/', "%2F"));
+            drop(metadata.insert("x-goog-request-params", header(&value)?));
+        }
+        Ok(request)
+    }
+
+    /// The active projects this account can see, by ID (Resource Manager `SearchProjects`).
     ///
     /// # Errors
     /// Google refused or could not be reached.
     pub async fn projects(&self) -> Result<Projects, Error> {
-        let url = format!("{}/v3/projects:search", self.endpoints.resource_manager);
+        let channel = Self::channel(&self.resource, &self.endpoints.resource_manager).await?;
+        let mut client = ProjectsClient::new(channel);
         let mut projects = Vec::new();
-        let mut token = String::new();
+        let mut page_token = String::new();
         let mut partial = true;
         for _page in 0..MAX_PAGES {
-            let mut query = vec![("query", "state:ACTIVE")];
-            if !token.is_empty() {
-                query.push(("pageToken", token.as_str()));
-            }
-            let json = self.get(&url, &query).await?;
-            let listed = json.get("projects").and_then(serde_json::Value::as_array);
-            for project in listed.into_iter().flatten() {
-                let text = |name: &str| {
-                    project
-                        .get(name)
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned()
-                };
-                if !text("projectId").is_empty() {
-                    projects.push(Project {
-                        id: text("projectId"),
-                        name: text("displayName"),
-                    });
-                }
-            }
-            token = json
-                .get("nextPageToken")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if token.is_empty() {
+            let message = resourcemanager::SearchProjectsRequest {
+                query: "state:ACTIVE".to_owned(),
+                page_token,
+                page_size: 0,
+            };
+            let page = client
+                .search_projects(self.request(message, None).await?)
+                .await?
+                .into_inner();
+            projects.extend(
+                page.projects
+                    .into_iter()
+                    .filter(|project| !project.project_id.is_empty())
+                    .map(|project| Project {
+                        id: project.project_id,
+                        name: project.display_name,
+                    }),
+            );
+            page_token = page.next_page_token;
+            if page_token.is_empty() {
                 partial = false;
                 break;
             }
@@ -264,78 +290,60 @@ impl Google {
         Ok(Projects { projects, partial })
     }
 
-    /// The Firestore databases in `project`, the default one first.
+    /// The Firestore databases in `project`, the default one first (Firestore admin
+    /// `ListDatabases`).
     ///
     /// # Errors
     /// Google refused or could not be reached. A project with no Firestore is not an error: the
     /// list is empty.
     pub async fn databases(&self, project: &str) -> Result<Vec<Database>, Error> {
-        let url = format!(
-            "{}/v1/projects/{project}/databases",
-            self.endpoints.firestore_admin
-        );
-        let json = self.get(&url, &[]).await?;
-        let listed = json.get("databases").and_then(serde_json::Value::as_array);
-        let mut databases = Vec::new();
-        for database in listed.into_iter().flatten() {
-            let text = |name: &str| {
-                database
-                    .get(name)
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-            };
-            let Some(id) = text("name").rsplit('/').next().filter(|id| !id.is_empty()) else {
-                continue;
-            };
-            databases.push(Database {
-                id: id.to_owned(),
-                mode: match text("type") {
-                    "FIRESTORE_NATIVE" => DatabaseMode::Native,
-                    "DATASTORE_MODE" => DatabaseMode::DatastoreMode,
-                    other => DatabaseMode::Other(other.to_owned()),
-                },
-                edition: match text("databaseEdition") {
-                    "STANDARD" => Edition::Standard,
-                    "ENTERPRISE" => Edition::Enterprise,
-                    _ => Edition::Unknown,
-                },
-                location: text("locationId").to_owned(),
-            });
-        }
+        let channel = Self::channel(&self.admin, &self.endpoints.firestore_admin).await?;
+        let parent = format!("projects/{project}");
+        let message = admin::ListDatabasesRequest {
+            parent: parent.clone(),
+            show_deleted: false,
+        };
+        let listed = FirestoreAdminClient::new(channel)
+            .list_databases(self.request(message, Some(&parent)).await?)
+            .await?
+            .into_inner();
+        let mut databases: Vec<Database> =
+            listed.databases.iter().filter_map(database_from).collect();
         databases.sort_by(|a, b| (a.id != "(default)", &a.id).cmp(&(b.id != "(default)", &b.id)));
         Ok(databases)
     }
 
-    /// The composite indexes of one database: definitions and states, never data.
+    /// The composite indexes of one database: definitions and states, never data (Firestore
+    /// admin `ListIndexes` over every collection group).
     ///
     /// # Errors
     /// Google refused or could not be reached.
     pub async fn indexes(&self, target: &Target) -> Result<Indexes, Error> {
-        let url = format!(
-            "{}/v1/projects/{}/databases/{}/collectionGroups/-/indexes",
-            self.endpoints.firestore_admin, target.project, target.database
+        let channel = Self::channel(&self.admin, &self.endpoints.firestore_admin).await?;
+        let mut client = FirestoreAdminClient::new(channel);
+        let parent = format!(
+            "projects/{}/databases/{}/collectionGroups/-",
+            target.project, target.database
         );
         let mut indexes = Vec::new();
-        let mut token = String::new();
+        let mut page_token = String::new();
         let mut partial = true;
         for _ in 0..MAX_PAGES {
-            let query: &[(&str, &str)] = if token.is_empty() {
-                &[]
-            } else {
-                &[("pageToken", token.as_str())]
+            let message = admin::ListIndexesRequest {
+                parent: parent.clone(),
+                filter: String::new(),
+                page_size: 0,
+                page_token,
             };
-            let json = self.get(&url, query).await?;
-            let listed = json.get("indexes").and_then(serde_json::Value::as_array);
-            indexes.extend(listed.into_iter().flatten().filter_map(index_from));
-            match json
-                .get("nextPageToken")
-                .and_then(serde_json::Value::as_str)
-            {
-                Some(next) if !next.is_empty() => token = next.to_owned(),
-                _ => {
-                    partial = false;
-                    break;
-                }
+            let page = client
+                .list_indexes(self.request(message, Some(&parent)).await?)
+                .await?
+                .into_inner();
+            indexes.extend(page.indexes.into_iter().filter_map(index_from));
+            page_token = page.next_page_token;
+            if page_token.is_empty() {
+                partial = false;
+                break;
             }
         }
         indexes.sort_by(|a, b| (&a.collection, &a.scope).cmp(&(&b.collection, &b.scope)));

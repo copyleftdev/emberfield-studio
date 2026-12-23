@@ -112,6 +112,9 @@ pub struct Condition {
     pub kind: String,
     /// The value as typed; for a list comparison, values separated by commas.
     pub text: String,
+    /// The OR group this row is in, or 0 for none. Neighbouring rows with the same number are
+    /// one group: a document matches the group if it matches any of its rows.
+    pub group: usize,
 }
 
 impl Default for Condition {
@@ -121,6 +124,7 @@ impl Default for Condition {
             op: "==".to_owned(),
             kind: "string".to_owned(),
             text: String::new(),
+            group: 0,
         }
     }
 }
@@ -202,6 +206,27 @@ fn condition(row: &Condition) -> Result<Filter, String> {
     Ok(Filter::Field { path, op, value })
 }
 
+/// End an OR group whose last row is row number `last` (counted from one).
+fn close(
+    open: Option<(usize, Vec<Filter>)>,
+    last: usize,
+    filters: &mut Vec<Filter>,
+    problems: &mut Vec<Problem>,
+) {
+    let Some((_, parts)) = open else { return };
+    if parts.len() < 2 {
+        // A group whose rows are themselves wrong is already reported row by row.
+        if problems.is_empty() || parts.len() == 1 {
+            problems.push(problem(
+                format!("Condition {last}"),
+                "An OR group needs at least two conditions. Add one, or remove the group.",
+            ));
+        }
+        return;
+    }
+    filters.push(Filter::Or(parts));
+}
+
 fn source(form: &Form) -> Result<Source, String> {
     let path = form.path.trim().trim_matches('/');
     let parts: Vec<&str> = path.split('/').collect();
@@ -248,6 +273,41 @@ fn limit(text: &str) -> Result<Option<i32>, String> {
 }
 
 impl Form {
+    /// The parts of the WHERE clause, in row order: one per ungrouped row and one per OR group.
+    fn filters(&self, problems: &mut Vec<Problem>) -> Vec<Filter> {
+        let mut filters = Vec::new();
+        // The OR group being gathered: its number and its rows' filters.
+        let mut open: Option<(usize, Vec<Filter>)> = None;
+        for (index, row) in self.conditions.iter().enumerate() {
+            let at = format!("Condition {}", index + 1);
+            if open.as_ref().is_some_and(|(group, _)| *group != row.group) {
+                close(open.take(), index, &mut filters, problems);
+            }
+            if row.group != 0 && self.any {
+                problems.push(problem(
+                    at.clone(),
+                    "\"Match any of these\" already joins every row with OR. Choose \"every row\" to use OR groups.",
+                ));
+            }
+            let filter = match condition(row) {
+                Ok(filter) => filter,
+                Err(message) => {
+                    problems.push(problem(at, message));
+                    continue;
+                }
+            };
+            if row.group == 0 {
+                filters.push(filter);
+            } else {
+                open.get_or_insert_with(|| (row.group, Vec::new()))
+                    .1
+                    .push(filter);
+            }
+        }
+        close(open, self.conditions.len(), &mut filters, problems);
+        filters
+    }
+
     /// The query the form describes, or everything that keeps it from being one.
     ///
     /// # Errors
@@ -257,13 +317,7 @@ impl Form {
         let source = source(self)
             .map_err(|m| problems.push(problem("Scope", m)))
             .ok();
-        let mut filters = Vec::new();
-        for (index, row) in self.conditions.iter().enumerate() {
-            match condition(row) {
-                Ok(filter) => filters.push(filter),
-                Err(message) => problems.push(problem(format!("Condition {}", index + 1), message)),
-            }
-        }
+        let mut filters = self.filters(&mut problems);
         let mut order_by = Vec::new();
         for (index, sort) in self.sorts.iter().enumerate() {
             match FieldPath::parse(sort.field.trim()) {
@@ -322,7 +376,7 @@ impl Form {
             Some(Filter::Or(parts)) => (true, parts),
             Some(leaf) => (false, std::slice::from_ref(leaf)),
         };
-        let conditions: Result<Vec<Condition>, String> = leaves.iter().map(row).collect();
+        let conditions = rows(leaves, any);
         let path = match &query.source.parent {
             Some(parent) => format!("{parent}/{}", query.source.collection_id),
             None => query.source.collection_id.clone(),
@@ -351,10 +405,33 @@ impl Form {
     }
 }
 
+/// The rows for the parts of a WHERE clause. Under AND, a part that is an OR of plain
+/// comparisons becomes an OR group; anything nested deeper has no box.
+fn rows(parts: &[Filter], any: bool) -> Result<Vec<Condition>, String> {
+    let mut out = Vec::new();
+    let mut groups = 0_usize;
+    for part in parts {
+        match part {
+            Filter::Or(inner) if !any => {
+                groups += 1;
+                for leaf in inner {
+                    let mut condition = row(leaf)?;
+                    condition.group = groups;
+                    out.push(condition);
+                }
+            }
+            leaf => out.push(row(leaf)?),
+        }
+    }
+    Ok(out)
+}
+
 /// The row for one leaf of a filter.
 fn row(filter: &Filter) -> Result<Condition, String> {
     match filter {
-        Filter::And(_) | Filter::Or(_) => Err("AND and OR mixed in one WHERE".to_owned()),
+        Filter::And(_) | Filter::Or(_) => {
+            Err("AND and OR nested deeper than one OR group inside AND".to_owned())
+        }
         Filter::Unary { path, op } => Ok(Condition {
             field: path.to_string(),
             op: unary_name(*op).to_owned(),
@@ -382,6 +459,7 @@ fn row(filter: &Filter) -> Result<Condition, String> {
                 op: op_name(*op).to_owned(),
                 kind: kind.unwrap_or("string").to_owned(),
                 text: texts.join(", "),
+                group: 0,
             })
         }
     }
@@ -411,6 +489,9 @@ mod tests {
             "SELECT * FROM orders WHERE `a.b`.c != 'x' AND ARRAY_CONTAINS_ANY(tags, ['a', 'b'])",
             "SELECT * FROM orders WHERE at > TIMESTAMP '2026-12-20T00:00:00Z' AND ARRAY_CONTAINS(tags, 'new')",
             "SELECT * FROM orders WHERE owner = REF('customers/c1') AND at = GEOPOINT(45.5, -122.25) AND raw = X'00ff'",
+            "SELECT * FROM orders WHERE a = 1 AND (b = 2 OR c = 3)",
+            "SELECT * FROM orders WHERE (a = 1 OR b = 2) AND (c = 3 OR d = 4) AND e = 5 ORDER BY e",
+            "SELECT * FROM orders WHERE (b = 2 OR c IS NULL) AND a = 1",
         ];
         for sql in held {
             let back = through(sql).unwrap_or_else(|why| panic!("{sql}: {why}"));
@@ -425,8 +506,12 @@ mod tests {
             ("SELECT COUNT(*) FROM orders", "SELECT"),
             ("SELECT * FROM orders LIMIT 5 OFFSET 2", "OFFSET"),
             (
-                "SELECT * FROM orders WHERE a = 1 AND (b = 2 OR c = 3)",
-                "mixed",
+                "SELECT * FROM orders WHERE a = 1 OR (b = 2 AND c = 3)",
+                "nested",
+            ),
+            (
+                "SELECT * FROM orders WHERE a = 1 AND (b = 2 OR (c = 3 AND d = 4))",
+                "nested",
             ),
             (
                 "SELECT * FROM orders WHERE note IN ('a, b', 'c')",
@@ -493,6 +578,46 @@ mod tests {
             form.to_query().unwrap_err()[0]
                 .message
                 .contains("document path")
+        );
+    }
+
+    #[test]
+    fn neighbouring_rows_with_one_number_are_an_or_group_and_a_lone_row_is_not() {
+        let row = |field: &str, group: usize| Condition {
+            field: field.into(),
+            kind: "int64".into(),
+            text: "1".into(),
+            group,
+            ..Condition::default()
+        };
+        let form = |conditions: Vec<Condition>| Form {
+            path: "orders".into(),
+            conditions,
+            ..Form::default()
+        };
+        // Two groups side by side stay two groups; the rows keep their order.
+        let held = form(vec![
+            row("a", 1),
+            row("b", 1),
+            row("c", 0),
+            row("d", 2),
+            row("e", 2),
+        ]);
+        assert_eq!(
+            held.to_query().unwrap().to_sql(),
+            "SELECT * FROM orders WHERE (a = 1 OR b = 1) AND c = 1 AND (d = 1 OR e = 1)"
+        );
+        let lone = form(vec![row("a", 0), row("b", 1)]).to_query().unwrap_err();
+        assert_eq!(lone.len(), 1);
+        assert!(lone[0].message.contains("at least two"), "{lone:?}");
+        let both = Form {
+            any: true,
+            ..form(vec![row("a", 1), row("b", 1)])
+        };
+        assert!(
+            both.to_query().unwrap_err()[0]
+                .message
+                .contains("every row")
         );
     }
 }

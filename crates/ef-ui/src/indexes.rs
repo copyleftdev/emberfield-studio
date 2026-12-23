@@ -14,6 +14,7 @@ fn mode_words(mode: &str) -> &str {
         "DESCENDING" => "↓ descending",
         "CONTAINS" => "array contains",
         "VECTOR" => "vector",
+        "SEARCH" => "search",
         other => other,
     }
 }

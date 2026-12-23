@@ -11,9 +11,10 @@
 
 use aws_lc_rs::encoding::AsDer as _;
 use aws_lc_rs::signature::KeyPair as _;
-use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{HeaderMap, Response, StatusCode};
+use axum::routing::post;
 use axum::{Form, Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -98,104 +99,151 @@ fn key_file(token_uri: &str) -> (String, Vec<u8>) {
     (file.to_string(), pair.public_key().as_ref().to_vec())
 }
 
-fn authorized(headers: &HeaderMap) -> bool {
-    headers
+fn authorized(headers: &HeaderMap) -> Result<(), ef_fake::Refusal> {
+    if headers
         .get("authorization")
         .is_some_and(|v| v == "Bearer tok-1")
+    {
+        Ok(())
+    } else {
+        Err((ef_fake::code::UNAUTHENTICATED, "no token".to_owned()))
+    }
 }
 
+/// Two pages of projects, out of order.
 async fn projects(
     State(fake): State<Arc<Fake>>,
-    headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
-) -> (StatusCode, Json<Value>) {
-    if !authorized(&headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": {"message": "no token"}})),
-        );
-    }
-    let quota = headers
-        .get("x-goog-user-project")
-        .map(|v| v.to_str().unwrap().to_owned());
-    fake.quota.lock().unwrap().push(quota);
-    assert_eq!(query["query"], "state:ACTIVE");
-    let body = match query.get("pageToken").map(String::as_str) {
-        None => {
-            json!({"projects": [{"projectId": "zeta", "displayName": "Zeta"}], "nextPageToken": "p2"})
-        }
-        Some("p2") => json!({"projects": [{"projectId": "alpha", "displayName": "Alpha"}]}),
-        Some(other) => panic!("unexpected page token {other}"),
-    };
-    (StatusCode::OK, Json(body))
+    request: axum::extract::Request,
+) -> Response<Body> {
+    use ef_fake::resourcemanager::{SearchProjectsRequest, SearchProjectsResponse};
+    ef_fake::unary(request, |headers, asked: SearchProjectsRequest| {
+        authorized(headers)?;
+        let quota = headers
+            .get("x-goog-user-project")
+            .map(|v| v.to_str().unwrap().to_owned());
+        fake.quota.lock().unwrap().push(quota);
+        assert_eq!(asked.query, "state:ACTIVE");
+        Ok(match asked.page_token.as_str() {
+            "" => SearchProjectsResponse {
+                projects: vec![ef_fake::project("zeta", "Zeta")],
+                next_page_token: "p2".to_owned(),
+            },
+            "p2" => SearchProjectsResponse {
+                projects: vec![ef_fake::project("alpha", "Alpha")],
+                next_page_token: String::new(),
+            },
+            other => panic!("unexpected page token {other}"),
+        })
+    })
+    .await
 }
 
-async fn databases(
-    headers: HeaderMap,
-    axum::extract::Path(project): axum::extract::Path<String>,
-) -> (StatusCode, Json<Value>) {
-    if !authorized(&headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": {"message": "no token"}})),
+async fn databases(request: axum::extract::Request) -> Response<Body> {
+    use ef_fake::admin::database::{DatabaseEdition, DatabaseType};
+    use ef_fake::admin::{ListDatabasesRequest, ListDatabasesResponse};
+    ef_fake::unary(request, |headers, asked: ListDatabasesRequest| {
+        authorized(headers)?;
+        // Google's front end routes on this header.
+        let routing = headers
+            .get("x-goog-request-params")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(
+            routing,
+            format!("parent={}", asked.parent.replace('/', "%2F"))
         );
-    }
-    match project.as_str() {
-        "alpha" => (
-            StatusCode::OK,
-            Json(json!({"databases": [
-                {"name": "projects/alpha/databases/reports", "type": "FIRESTORE_NATIVE", "locationId": "eur3", "databaseEdition": "ENTERPRISE"},
-                {"name": "projects/alpha/databases/legacy", "type": "DATASTORE_MODE", "locationId": "nam5", "databaseEdition": "STANDARD"},
-                {"name": "projects/alpha/databases/(default)", "type": "FIRESTORE_NATIVE", "locationId": "nam5"},
-            ]})),
-        ),
-        "empty" => (StatusCode::OK, Json(json!({}))),
-        _ => (
-            StatusCode::FORBIDDEN,
-            Json(json!({"error": {"message": "The caller does not have permission"}})),
-        ),
-    }
+        let databases = match asked.parent.as_str() {
+            "projects/alpha" => vec![
+                ef_fake::database(
+                    "alpha",
+                    "reports",
+                    DatabaseType::FirestoreNative,
+                    Some(DatabaseEdition::Enterprise),
+                    "eur3",
+                ),
+                ef_fake::database(
+                    "alpha",
+                    "legacy",
+                    DatabaseType::DatastoreMode,
+                    Some(DatabaseEdition::Standard),
+                    "nam5",
+                ),
+                ef_fake::database(
+                    "alpha",
+                    "(default)",
+                    DatabaseType::FirestoreNative,
+                    None,
+                    "nam5",
+                ),
+            ],
+            "projects/empty" => Vec::new(),
+            _ => {
+                return Err((
+                    ef_fake::code::PERMISSION_DENIED,
+                    "The caller does not have permission".to_owned(),
+                ));
+            }
+        };
+        Ok(ListDatabasesResponse {
+            databases,
+            unreachable: Vec::new(),
+        })
+    })
+    .await
 }
 
 /// Two pages of indexes for `alpha`'s default database.
-async fn indexes(
-    axum::extract::Path((project, database)): axum::extract::Path<(String, String)>,
-    axum::extract::Query(query): axum::extract::Query<std::collections::BTreeMap<String, String>>,
-) -> (StatusCode, Json<Value>) {
-    if project != "alpha" {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({"error": {"message": "Missing datastore.indexes.list"}})),
-        );
-    }
-    let at = format!("projects/{project}/databases/{database}/collectionGroups");
-    let body = match query.get("pageToken").map(String::as_str) {
-        None => json!({"nextPageToken": "two", "indexes": [
-            {"name": format!("{at}/orders/indexes/A1"), "queryScope": "COLLECTION", "state": "READY",
-             "fields": [{"fieldPath": "status", "order": "ASCENDING"},
-                        {"fieldPath": "total", "order": "DESCENDING"},
-                        {"fieldPath": "__name__", "order": "DESCENDING"}]},
-        ]}),
-        Some("two") => json!({"indexes": [
-            {"name": format!("{at}/items/indexes/B2"), "queryScope": "COLLECTION_GROUP", "state": "CREATING",
-             "fields": [{"fieldPath": "tags", "arrayConfig": "CONTAINS"},
-                        {"fieldPath": "embedding", "vectorConfig": {"dimension": 3, "flat": {}}}]},
-        ]}),
-        Some(other) => panic!("unexpected page token {other}"),
-    };
-    (StatusCode::OK, Json(body))
+async fn indexes(request: axum::extract::Request) -> Response<Body> {
+    use ef_fake::Mode;
+    use ef_fake::admin::{ListIndexesRequest, ListIndexesResponse};
+    ef_fake::unary(request, |_, asked: ListIndexesRequest| {
+        let Some(at) = asked
+            .parent
+            .strip_suffix("/-")
+            .filter(|at| at.starts_with("projects/alpha/"))
+        else {
+            return Err((
+                ef_fake::code::PERMISSION_DENIED,
+                "Missing datastore.indexes.list".to_owned(),
+            ));
+        };
+        Ok(match asked.page_token.as_str() {
+            "" => ListIndexesResponse {
+                indexes: vec![ef_fake::index(
+                    &format!("{at}/orders/indexes/A1"),
+                    false,
+                    true,
+                    &[
+                        ("status", Mode::Ascending),
+                        ("total", Mode::Descending),
+                        ("__name__", Mode::Descending),
+                    ],
+                )],
+                next_page_token: "two".to_owned(),
+            },
+            "two" => ListIndexesResponse {
+                indexes: vec![ef_fake::index(
+                    &format!("{at}/items/indexes/B2"),
+                    true,
+                    false,
+                    &[("tags", Mode::Contains), ("embedding", Mode::Vector(3))],
+                )],
+                next_page_token: String::new(),
+            },
+            other => panic!("unexpected page token {other}"),
+        })
+    })
+    .await
 }
 
 async fn fake() -> (Endpoints, Arc<Fake>) {
     let state = Arc::new(Fake::default());
     let app = Router::new()
         .route("/token", post(token))
-        .route("/v3/projects:search", get(projects))
-        .route("/v1/projects/{project}/databases", get(databases))
-        .route(
-            "/v1/projects/{project}/databases/{database}/collectionGroups/-/indexes",
-            get(indexes),
-        )
+        .route(ef_fake::SEARCH_PROJECTS, post(projects))
+        .route(ef_fake::LIST_DATABASES, post(databases))
+        .route(ef_fake::LIST_INDEXES, post(indexes))
         .with_state(Arc::clone(&state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

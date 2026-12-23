@@ -74,7 +74,7 @@ pub(crate) fn Workbench() -> impl IntoView {
     });
     on_cleanup(move || on_key.remove());
     view! {
-        <div class="app" class:no-insp=move || !with_inspector()>
+        <div class="app" class:no-insp=move || !with_inspector() class:nav-open=move || app.nav_open.get()>
             <TopBar />
             <Sidebar />
             <main id="main">
@@ -93,6 +93,7 @@ pub(crate) fn Workbench() -> impl IntoView {
             </Show>
             <Footer />
         </div>
+        <Switcher />
         <crate::palette::Palette />
         <crate::palette::Shortcuts />
         <Toast />
@@ -110,6 +111,61 @@ fn initials(account: Option<&str>) -> String {
         .take(2)
         .collect::<String>()
         .to_ascii_uppercase()
+}
+
+const SWITCH: &str = "switch-dialog";
+
+/// Change project or database: the imported databases and the recent ones, one click away, and
+/// the way to import more from a Google login.
+#[component]
+fn Switcher() -> impl IntoView {
+    let app = expect_context::<App>();
+    let import = crate::import::Import::new();
+    let accounts = move || {
+        app.status
+            .with(|s| s.as_ref().map(|s| s.accounts.clone()).unwrap_or_default())
+    };
+    // A switch that worked closes the dialog: the connection on screen is the new one.
+    let _close = Effect::new(move |_| {
+        let _connection = app
+            .status
+            .with(|s| s.as_ref().and_then(|s| s.connection.clone()));
+        if !app.connecting.get() && app.connect_error.with(Option::is_none) {
+            bridge::close_dialog(SWITCH);
+        }
+    });
+    view! {
+        <crate::import::ImportDialog import />
+        <dialog id=SWITCH aria-labelledby="switch-title">
+            <div class="dlg-body onboard-in-dialog">
+                <h2 id="switch-title">"Change project or database"</h2>
+                <p class="dlg-note">
+                    "Switching closes what is open here: tabs, drafts on screen and this session's activity.                      Kept drafts and saved queries stay with their database."
+                </p>
+                <Show when=move || app.connect_error.with(Option::is_some)>
+                    <div class="banner err" role="alert">
+                        {icon(Icon::CircleAlert)}
+                        <span class="grow">{move || app.connect_error.with(|e| e.as_ref().map(|e| e.message.clone()))}</span>
+                    </div>
+                </Show>
+                <crate::import::SavedList switching=true />
+                <crate::onboarding::RecentList switching=true />
+                <div class="dlg-actions">
+                    {move || accounts().into_iter().map(|account| {
+                        let id = account.id.clone();
+                        let who = account.email.clone().unwrap_or_else(|| account.id.clone());
+                        view! {
+                            <button class="btn small import-open" on:click=move |_| import.open(id.clone())>
+                                {icon(Icon::Layers)} "Import projects from " {who}
+                            </button>
+                        }
+                    }).collect_view()}
+                    <span class="grow"></span>
+                    <button class="btn" on:click=move |_| bridge::close_dialog(SWITCH)>"Close"</button>
+                </div>
+            </div>
+        </dialog>
+    }
 }
 
 #[component]
@@ -134,20 +190,28 @@ fn TopBar() -> impl IntoView {
     };
     view! {
         <header class="top">
+            <button id="nav-toggle" class="btn icon quiet only-narrow" aria-controls="side-nav"
+                aria-label=move || if app.nav_open.get() { "Hide workspace navigation" } else { "Show workspace navigation" }
+                aria-expanded=move || if app.nav_open.get() { "true" } else { "false" }
+                on:click=move |_| app.nav_open.update(|open| *open = !*open)>
+                {icon(Icon::Menu)}
+            </button>
             <div class="brand" aria-label="emberfield Firestore Studio">
                 <img src="assets/emberfield-symbol-color.svg" alt="" />
                 <span class="word">"emberfield"</span>
             </div>
             {move || connection().map(|c| view! {
                 <nav class="ctx" aria-label="Connection context">
-                    <button type="button" title="Connection settings"
-                        on:click=move |_| app.go(Region::Settings)>
-                        {icon(Icon::Layers)} <span>{c.project}</span>
+                    <button type="button" id="switch-project" title="Change project or database"
+                        aria-label=format!("Project: {}. Change project", c.project)
+                        on:click=move |_| bridge::open_dialog(SWITCH)>
+                        {icon(Icon::Layers)} <span>{c.project.clone()}</span>
                     </button>
                     <span class="sep" aria-hidden="true">"/"</span>
-                    <button type="button" class="db-part" title="Connection settings"
-                        on:click=move |_| app.go(Region::Settings)>
-                        {icon(Icon::Database)} <span class="mono">{c.database}</span>
+                    <button type="button" class="db-part" title="Change project or database"
+                        aria-label=format!("Database: {}. Change database", c.database)
+                        on:click=move |_| bridge::open_dialog(SWITCH)>
+                        {icon(Icon::Database)} <span class="mono">{c.database.clone()}</span>
                     </button>
                 </nav>
                 {crate::onboarding::environment_chip(c.environment)}
@@ -168,7 +232,7 @@ fn TopBar() -> impl IntoView {
                 on:click=move |_| toggle_theme(app)>
                 {move || if light() { icon(Icon::Moon).into_any() } else { icon(Icon::Sun).into_any() }}
             </button>
-            <button class="btn icon quiet" aria-label="Inspector"
+            <button id="details-toggle" class="btn icon quiet" aria-label="Details panel" title="Details panel"
                 aria-pressed=move || if app.inspector.get() { "true" } else { "false" }
                 on:click=move |_| app.inspector.update(|open| *open = !*open)>
                 {icon(Icon::PanelRight)}
@@ -222,12 +286,20 @@ fn Sidebar() -> impl IntoView {
         })
     };
     view! {
-        <nav class="side" aria-label="Workspace">
+        <nav class="side" id="side-nav" aria-label="Workspace">
             <div class="regions">
                 <RegionLink region=Region::Explorer glyph=Icon::Tree label="Explorer" />
                 <RegionLink region=Region::Query glyph=Icon::Code label="Query Studio" />
                 <RegionLink region=Region::Saved glyph=Icon::Bookmark label="Saved queries" />
-                <RegionLink region=Region::Indexes glyph=Icon::Lock label="Indexes" />
+                <Show when=move || app.indexes_denied.get() fallback=|| view! {
+                    <RegionLink region=Region::Indexes glyph=Icon::Lock label="Indexes" />
+                }>
+                    <a href="#" id="indexes-denied" aria-disabled="true"
+                        title="This account may not list indexes on this database (it needs datastore.indexes.list)"
+                        on:click=|ev| ev.prevent_default()>
+                        {icon(Icon::Lock)} "Indexes" <small>"No access"</small>
+                    </a>
+                </Show>
                 <RegionLink region=Region::Activity glyph=Icon::History label="Activity" />
                 <RegionLink region=Region::Settings glyph=Icon::Settings label="Settings" />
             </div>

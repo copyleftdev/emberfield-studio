@@ -458,6 +458,103 @@ SDKs other than JavaScript.
 
 Not built: live updates, query tabs.
 
+### Project import and typed discovery: built 2026-12-23
+
+Discovery moved from hand-written REST and JSON to Google's generated gRPC clients in
+`gcloud-sdk`: Resource Manager `SearchProjects`, Firestore admin `ListDatabases` and
+`ListIndexes`. Channels are opened once and kept; each call carries the bearer token, the quota
+project when the credential names one, the `x-goog-request-params` routing header and a 20 s
+time limit (a bound, not a tuned value). A `SEARCH` index field mode surfaced by the typed
+client is now shown.
+
+"Import projects…" on an account asks every project the account can see for its databases
+(at most 8 calls in flight, at most 500 projects; both bounds) and sorts each project into:
+has Firestore, no database, Firestore API off, cannot list, could not be checked. Ticked
+databases are kept as saved connections ("Your databases") on the start screen. A label is
+chosen at import or at first connect and remembered; it is never guessed from a name. The
+project and database in the top bar open a switcher over the saved and recent databases.
+"Login" here means the gcloud login and added service account keys: the app has no sign-in
+of its own (owner decision 2026-12-22).
+
+Also wired from the prototype: Stop waiting (the answer is dropped; the request is not
+withdrawn), Copy as JSON in the editor, Export selected in the selection tray (typed JSON to
+the clipboard).
+
+Proven:
+- `ef-gcp/tests/google.rs` (6) and `ef-service/tests/google.rs` (7) run the real tonic clients
+  against `ef-fake`, a hand-written gRPC stand-in (gcloud-sdk ships no servers): paging, order,
+  token reuse, refusals, routing header, scan states, import, replace, remove, label kept.
+- Live, counts only (`EF_SCAN=1 cargo run -p ef-gcp --example discover`): a gcloud login saw 15
+  projects, 15 with Firestore; a service account key saw 1 project, 1 database, 114 composite
+  indexes with every state and field mode named. First live run of the index listing.
+- In the browser against the stand-in (`make web-fake`): scan, tick all, import, label,
+  connect, switch there and back. This found a bug, now fixed: collections were not reloaded
+  when the connection changed without first disconnecting.
+- `make check` (90 tests) and `make desktop-check` pass; the desktop check opens the switcher
+  and copies a document.
+
+Not proven:
+- The import dialog has not been driven in the desktop app (its check has no stand-in Google)
+  and has no automated UI test; the browser run above was by hand.
+- Stop waiting was not exercised against a slow query. Clipboard contents were not read back.
+- The scan against an account with hundreds of projects, or one that hits a quota.
+- Credential kinds other than `authorized_user` and `service_account` (impersonation, workload
+  identity, metadata server) are still not read.
+
+### The rest of the prototype's controls: built 2026-12-23
+
+Every control the prototype shows now does something real.
+
+- **Query tabs.** Each tab keeps its own text, rows, selection and page. The first tab stays; at
+  most twelve are open (a bound on the strip's width). A tab is named after the collection its
+  query reads.
+- **OR groups in the builder.** Neighbouring condition rows with one group number are one OR
+  group, in row order, so `a AND (b OR c) AND (d OR e)` is held exactly. Deeper nesting is
+  still left in SQL and never converted. A group needs two conditions.
+- **Live updates.** `ef-gcp` opens Firestore's `Listen` stream for the query; the service keeps
+  the result's picture (path and update time), follows a `RESET` by rebuilding it, and hands
+  the interface only real differences when it polls once a second (a bound on staleness).
+  Changed and added rows are marked, removed rows counted, until "Clear marks". Only the
+  first page of a document query can be watched; a new run or a tab switch stops the watch.
+  Starting a watch reads the result once more and is billed like a run; the button says so.
+- **Delete with subcollections.** `ListTree` walks what is below a document (names and update
+  times; at most 2,000 documents, a bound, past which nothing is offered for deletion). The
+  person types the document ID; children go first in batches of 500 [P], each only if
+  unchanged since it was listed; the document itself goes last and only if everything below
+  it went. No undo. Emulator connections only, like every write.
+- **Verify server state / Check document.** After a write or delete with an unknown outcome,
+  the dialog reads the document and says which of three things is true. Nothing is resent.
+- **Recreate as new document.** The last deleted document's snapshot stays on the Explorer
+  with "Copy last snapshot as JSON" and "Recreate as new document".
+- **Smaller ones.** Open in Explorer from a query result, Discard edits (back to the text that
+  ran), Add field / Expand all / Collapse all in the editor, More document actions, the
+  navigation toggle on narrow windows, "Details panel", and the "Indexes: No access" mark
+  (one index-list request per connection decides it).
+
+Proven:
+- `make check`: 93 tests. New: the builder's OR groups (round trip, order, the lone-row and
+  match-any refusals), the tree listing on the emulator (parents first, siblings left out),
+  the watcher on the emulator (result, then an add and a delete in order, stop).
+- `make desktop-check` drives, in the real app: an OR group read from SQL, removed and
+  rebuilt; two query tabs keeping their own text and rows; a watched query marking a change,
+  an add and a delete made by another program, and clearing; Discard edits; Open in Explorer;
+  delete then Recreate; Add field focus; Expand and Collapse all; delete with subcollections
+  removing exactly the three documents it listed and leaving a sibling; the details toggle.
+- In the browser against the stand-in: the "No access" mark appears for a project whose index
+  list is refused and goes away on switching.
+
+Not proven:
+- Verify server state and Check document were not driven: nothing here makes an answer go
+  missing in the interface (the service's lost-answer test covers the service side only).
+- Live updates and the tree walk have not run against real Google. A document deleted between
+  a run and the start of its watch is not noticed. Documents with no fields of their own are
+  not found by the tree walk, so what is only below them stays.
+- A tree delete that is partly refused, or loses an answer midway, was not driven.
+- The navigation toggle was not viewed at a narrow width.
+- One desktop-check run failed once at an older step (select-all then type in the query
+  editor prepended instead of replacing) and passed on every run after; the check now
+  reports what held the focus if it happens again.
+
 ### M4 Editing
 
 Draft as base snapshot plus typed patch, review diff, minimal field-mask commit with an `updateTime`

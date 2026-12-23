@@ -462,7 +462,7 @@ impl App {
         let Some(doc) = self.editor.get_untracked() else {
             return;
         };
-        let Some(base_update_time) = doc.update_time else {
+        let Some(base_update_time) = doc.update_time.clone() else {
             return;
         };
         self.editor_busy.set(true);
@@ -475,42 +475,135 @@ impl App {
             self.editor_busy.set(false);
             match response {
                 Response::Deleted { found_gone } => {
-                    let _done = call(&Request::DropDraft {
-                        path: doc.path.clone(),
-                    })
-                    .await;
                     done();
-                    self.editor.set(None);
-                    self.editor_error.set(None);
-                    self.go(crate::model::Region::Explorer);
-                    let row = self.forget_row(&doc.path);
-                    let touched = Touched {
-                        path: doc.path.clone(),
-                        lines: lines(&doc.base, &Fields::new()),
-                    };
-                    self.log(Kind::Delete, vec![touched]);
-                    let left = match stay {
-                        0 => "",
-                        1 => " Its subcollection was not deleted.",
-                        _ => " Its subcollections were not deleted.",
-                    };
-                    let how = if found_gone {
-                        " The delete got no answer, but reading the path found no document."
-                    } else {
-                        ""
-                    };
-                    self.deleted.set(Some(Deleted {
-                        path: doc.path.clone(),
-                        fields: doc.base,
-                        row,
-                    }));
-                    self.toast_undo.set(true);
-                    self.toast
-                        .set(Some(format!("Deleted /{}.{left}{how}", doc.path)));
+                    self.finish_delete(doc, stay, found_gone).await;
                 }
                 Response::Error(error) => self.editor_error.set(Some(error)),
                 other => self.editor_error.set(Some(unexpected(&other))),
             }
+        });
+    }
+
+    /// What follows a delete that is known to have happened: the editor closes, the row goes,
+    /// the write is logged and Undo is offered.
+    async fn finish_delete(self, doc: EditorDoc, stay: usize, found_gone: bool) {
+        let _done = call(&Request::DropDraft {
+            path: doc.path.clone(),
+        })
+        .await;
+        self.editor.set(None);
+        self.editor_error.set(None);
+        self.go(crate::model::Region::Explorer);
+        let row = self.forget_row(&doc.path);
+        let touched = Touched {
+            path: doc.path.clone(),
+            lines: lines(&doc.base, &Fields::new()),
+        };
+        self.log(Kind::Delete, vec![touched]);
+        let left = match stay {
+            0 => "",
+            1 => " Its subcollection was not deleted.",
+            _ => " Its subcollections were not deleted.",
+        };
+        let how = if found_gone {
+            " The delete got no answer, but reading the path found no document."
+        } else {
+            ""
+        };
+        self.deleted.set(Some(Deleted {
+            path: doc.path.clone(),
+            fields: doc.base,
+            row,
+        }));
+        self.toast_undo.set(true);
+        self.toast
+            .set(Some(format!("Deleted /{}.{left}{how}", doc.path)));
+    }
+
+    /// After a delete whose outcome is unknown: read the path and say what is there now.
+    pub fn check_deleted(self, stay: usize, done: impl FnOnce() + 'static) {
+        let Some(doc) = self.editor.get_untracked() else {
+            return;
+        };
+        self.editor_busy.set(true);
+        leptos::task::spawn_local(async move {
+            let found = fetch(&doc.path).await;
+            self.editor_busy.set(false);
+            match found {
+                Ok(None) => {
+                    done();
+                    self.finish_delete(doc, stay, true).await;
+                }
+                Ok(Some(_)) => {
+                    self.editor_error.set(None);
+                    self.editor_note.set(Some(
+                        "Checked: the document is still there. It was not deleted.".to_owned(),
+                    ));
+                }
+                Err(error) => self.editor_error.set(Some(error)),
+            }
+        });
+    }
+
+    /// After a commit whose outcome is unknown: read the document and compare it with the
+    /// draft. Nothing is sent again.
+    pub fn verify_commit(self, done: impl FnOnce() + 'static) {
+        let Some(doc) = self.editor.get_untracked() else {
+            return;
+        };
+        let Some(draft) = doc.draft.clone() else {
+            return;
+        };
+        self.editor_busy.set(true);
+        leptos::task::spawn_local(async move {
+            let found = fetch(&doc.path).await;
+            self.editor_busy.set(false);
+            match found {
+                Ok(Some(server)) if lines(&server.fields, &draft).is_empty() => {
+                    let _done = call(&Request::DropDraft {
+                        path: doc.path.clone(),
+                    })
+                    .await;
+                    self.editor_error.set(None);
+                    done();
+                    let touched = Touched {
+                        path: doc.path.clone(),
+                        lines: lines(&doc.base, &draft),
+                    };
+                    self.log(Kind::Edit, vec![touched]);
+                    self.say("Verified: your write was applied. The document was reloaded.");
+                    self.read_editor(doc.path);
+                }
+                Ok(Some(server)) if server.update_time == doc.update_time => {
+                    self.editor_error.set(None);
+                    self.editor_note.set(Some(
+                        "Verified: the write was not applied. The document is unchanged and \
+                         your draft is intact; you can commit again."
+                            .to_owned(),
+                    ));
+                }
+                Ok(_) => {
+                    self.note_conflict(&doc.path).await;
+                    self.editor_error.set(Some(ApiError {
+                        kind: ErrorKind::Conflict,
+                        message: "The document on the server is neither the version you \
+                                  loaded nor your draft. Compare before committing again."
+                            .to_owned(),
+                    }));
+                }
+                Err(error) => self.editor_error.set(Some(error)),
+            }
+        });
+    }
+
+    /// What follows deleting a document together with everything below it.
+    pub(crate) fn after_tree_delete(self, path: String) {
+        self.editor.set(None);
+        self.editor_error.set(None);
+        self.go(crate::model::Region::Explorer);
+        let _row = self.forget_row(&path);
+        leptos::task::spawn_local(async move {
+            let _done = call(&Request::DropDraft { path }).await;
         });
     }
 

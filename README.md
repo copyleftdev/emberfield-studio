@@ -58,10 +58,10 @@ worked on with no Google account. With real gcloud credentials on the machine
 
 ## What is not here yet
 
-Writes to Google Cloud databases (they are read-only until that is switched on), live updates,
-query tabs, Enterprise-edition pipelines, the Jev assistance and the settings sections for safety,
-privacy and keyboard. Nothing has been built or run on Windows or macOS yet. `PLAN.md` says, for
-every feature, what was proven and how, and what was not.
+Writes to Google Cloud databases (they are read-only until that is switched on),
+Enterprise-edition pipelines, the Jev assistance and the settings sections for safety, privacy
+and keyboard. Nothing has been built or run on Windows or macOS yet. `PLAN.md` says, for every
+feature, what was proven and how, and what was not.
 
 ## Layout
 
@@ -70,13 +70,14 @@ every feature, what was proven and how, and what was not.
 | `ef-value` | Typed Firestore values, field paths, Firestore's ordering, the wire JSON form |
 | `ef-query` | SQL text parsed and checked into a typed query, and printed back |
 | `ef-core` | Pure rules: cell text, drafts and their writes, bulk verdicts, the builder form, SDK export, index definitions |
-| `ef-gcp` | The only crate that talks to Google: gRPC, credentials, discovery, indexes |
+| `ef-gcp` | The only crate that talks to Google: gRPC through Google's generated clients, credentials, discovery, indexes |
 | `ef-store` | Local settings in one SQLite file |
 | `ef-api` | The request and response vocabulary shared by the interface and the shells |
 | `ef-service` | Answers those requests: owns the connection and the store |
 | `ef-ui` | The interface: Leptos compiled to WebAssembly |
 | `ef-desktop` | The Tauri app |
 | `ef-web` | A loopback-only browser shell for development |
+| `ef-fake` | A gRPC stand-in for Google's discovery services, for tests and `make web-fake` |
 
 `dev/` holds the emulator setup, the seed data, the editor bundle's source and the desktop check.
 The look and behaviour follow a separate design prototype; `design-specs/` holds the UX

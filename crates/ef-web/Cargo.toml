@@ -11,7 +11,8 @@ publish.workspace = true
 ef-service = { workspace = true }
 ef-store = { workspace = true }
 ef-gcp = { workspace = true }
-axum = { workspace = true, features = ["json"] }
+axum = { workspace = true, features = ["json", "http2"] }
+ef-fake = { workspace = true }
 serde_json = { workspace = true }
 tower-http = { workspace = true }
 getrandom = { workspace = true }

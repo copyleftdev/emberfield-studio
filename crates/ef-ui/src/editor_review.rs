@@ -4,8 +4,7 @@
 
 use crate::bridge;
 use crate::doc::EditorDoc;
-use crate::icons::{Icon, icon};
-use crate::model::{App, failure_title};
+use crate::model::App;
 use ef_core::draft::{Compared, compare};
 use leptos::prelude::*;
 
@@ -150,6 +149,7 @@ pub(crate) fn Review(count: Memo<usize>) -> impl IntoView {
     };
     let close = Callback::new(move |()| {
         app.editor_error.set(None);
+        app.editor_note.set(None);
         app.editor.update(|e| {
             if let Some(doc) = e {
                 doc.conflict = None;
@@ -163,16 +163,9 @@ pub(crate) fn Review(count: Memo<usize>) -> impl IntoView {
                 <h2 id="review-title">
                     {move || if conflict().is_some() { "The document changed on the server" } else { "Review changes" }}
                 </h2>
-                <Show when=move || app.editor_error.with(Option::is_some)>
-                    <div class="banner err" role="alert">
-                        {icon(Icon::CircleAlert)}
-                        <span class="grow">
-                            <b>{move || app.editor_error.with(|e| e.as_ref().map(|e| failure_title(e.kind)))}</b>
-                            " "
-                            {move || app.editor_error.with(|e| e.as_ref().map(|e| e.message.clone()))}
-                        </span>
-                    </div>
-                </Show>
+                <crate::delete::WriteProblem id="verify-commit" label="Verify server state"
+                    title="Read the document and compare it with your draft. Nothing is sent again."
+                    check=Callback::new(move |()| app.verify_commit(move || close.run(()))) />
                 {move || match conflict() {
                     Some(theirs) if theirs.fields.is_none() => view! {
                         <p class="dlg-note" id="compare-note">

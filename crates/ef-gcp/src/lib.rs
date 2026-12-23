@@ -12,6 +12,8 @@ mod client;
 mod convert;
 mod error;
 mod google;
+mod listen;
+pub use listen::{Change, Listener};
 mod query;
 pub use bulk::{BulkOutcome, BulkWrite, MAX_BATCH};
 mod write;

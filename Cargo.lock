@@ -1247,12 +1247,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ef-fake"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "gcloud-sdk",
+ "http-body-util",
+ "prost",
+]
+
+[[package]]
 name = "ef-gcp"
 version = "0.0.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "ef-fake",
  "ef-query",
  "ef-value",
  "gcloud-sdk",
@@ -1260,6 +1271,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "tokio",
+ "tokio-stream",
  "tonic",
 ]
 
@@ -1280,6 +1292,7 @@ dependencies = [
  "base64 0.23.1",
  "ef-api",
  "ef-core",
+ "ef-fake",
  "ef-gcp",
  "ef-query",
  "ef-store",
@@ -1327,6 +1340,7 @@ name = "ef-web"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "ef-fake",
  "ef-gcp",
  "ef-service",
  "ef-store",

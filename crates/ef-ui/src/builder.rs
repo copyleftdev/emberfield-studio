@@ -99,10 +99,63 @@ fn Scope(builder: Builder) -> impl IntoView {
     }
 }
 
+/// The head of an OR group, shown above its first row: add a row to it, or take it apart.
+#[component]
+fn GroupHead(builder: Builder, index: usize) -> impl IntoView {
+    let form = builder.form;
+    let group = move || form.with(|f| f.conditions.get(index).map_or(0, |c| c.group));
+    // The head belongs above the first row of a run of rows with one group number.
+    let first = move || {
+        let here = group();
+        here != 0
+            && form.with(|f| {
+                index
+                    .checked_sub(1)
+                    .and_then(|before| f.conditions.get(before))
+                    .is_none_or(|before| before.group != here)
+            })
+    };
+    let add = move |_| {
+        let here = group();
+        builder.change(|f| {
+            let end = f
+                .conditions
+                .iter()
+                .enumerate()
+                .skip(index)
+                .find(|(_, c)| c.group != here)
+                .map_or(f.conditions.len(), |(at, _)| at);
+            f.conditions.insert(
+                end,
+                Condition {
+                    group: here,
+                    ..Condition::default()
+                },
+            );
+        });
+    };
+    let remove = move |_| {
+        let here = group();
+        builder.change(|f| f.conditions.retain(|c| c.group != here));
+    };
+    view! {
+        <Show when=first>
+            <div class="b-line b-orhead" role="group" aria-label="OR group">
+                <span class="chip">"OR"</span>
+                <span class="note">"Match any of these"</span>
+                <span class="grow"></span>
+                <button class="btn quiet small b-or-add" on:click=add>{icon(Icon::Plus)} "Condition"</button>
+                <button class="btn quiet small b-or-remove" on:click=remove>"Remove OR group"</button>
+            </div>
+        </Show>
+    }
+}
+
 /// One condition: field, comparison, type and value.
 #[component]
 fn ConditionRow(builder: Builder, index: usize) -> impl IntoView {
     let form = builder.form;
+    let grouped = move || form.with(|f| f.conditions.get(index).is_some_and(|c| c.group != 0));
     let get = move |pick: fn(&Condition) -> String| {
         form.with(|f| f.conditions.get(index).map(pick).unwrap_or_default())
     };
@@ -123,7 +176,8 @@ fn ConditionRow(builder: Builder, index: usize) -> impl IntoView {
         }
     };
     view! {
-        <div class="b-line b-cond">
+        <GroupHead builder index />
+        <div class="b-line b-cond" class:b-in-or=grouped>
             <input class="mono b-field" list="b-fields" autocomplete="off" spellcheck="false"
                 aria-label=format!("Field of condition {}", index + 1) placeholder="field.path"
                 prop:value=move || get(|c| c.field.clone())
@@ -178,6 +232,15 @@ fn Conditions(builder: Builder) -> impl IntoView {
             <button id="b-add-cond" class="btn quiet small"
                 on:click=move |_| builder.change(|f| f.conditions.push(Condition::default()))>
                 {icon(Icon::Plus)} "Condition"
+            </button>
+            <button id="b-add-or" class="btn quiet small" title="Two conditions, either of which may hold"
+                disabled=move || form.with(|f| f.any)
+                on:click=move |_| builder.change(|f| {
+                    let group = f.conditions.iter().map(|c| c.group).max().unwrap_or(0) + 1;
+                    f.conditions.push(Condition { group, ..Condition::default() });
+                    f.conditions.push(Condition { group, ..Condition::default() });
+                })>
+                {icon(Icon::Plus)} "OR group"
             </button>
         </div>
         <For each=move || 0..count() key=|index| *index let:index>

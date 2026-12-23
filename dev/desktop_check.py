@@ -107,6 +107,9 @@ def open_document(session):
     script(session, "document.querySelector('#open-editor').click()")
     wait_for(session, "return document.querySelector('.ed-title h1')?.textContent === 'desk'",
              "the editor")
+    script(session, "document.querySelector('#copy-json').click()")
+    wait_for(session, "return document.querySelector('.toast')?.textContent"
+                      ".includes('copied as typed JSON')", "the copy confirmation")
 
 
 def review(session):
@@ -130,6 +133,9 @@ def editor_flow(session):
     # Before a draft there is nothing to edit with.
     assert script(session, "return document.querySelectorAll('.ed-change button').length") == 0
     script(session, "document.querySelector('#start-draft').click()")
+    wait_for(session, "return !!document.querySelector('#add-top')", "the add-field button")
+    script(session, "document.querySelector('#add-top').click()")
+    wait_for(session, "return document.activeElement?.id === 'add-name'", "focus in the new field's name")
     wait_for(session, "return !!document.querySelector('#review')", "the draft")
     edit(session, "n", "int64", "9007199254740993")
     script(session, JS + "$('.ed-name button[aria-label=\"Expand ship\"]').click();")
@@ -379,8 +385,10 @@ def go(session, label):
                       f"?.textContent.trim() === '{label}'", f"the {label} page")
 
 
-SQL_TEXT = ("return [...document.querySelectorAll('.cm-content .cm-line')]"
-            ".map(l => l.textContent).join('\\n')")
+# The editor's text. The hint an empty editor shows is not text.
+SQL_TEXT = ("return [...document.querySelectorAll('.cm-content .cm-line')].map(l => {"
+            " const c = l.cloneNode(true); c.querySelectorAll('.cm-placeholder').forEach(p => p.remove());"
+            " return c.textContent; }).join('\\n')")
 
 
 def type_sql(session, sql):
@@ -388,6 +396,9 @@ def type_sql(session, sql):
     script(session, "const c = document.querySelector('.cm-content'); c.focus();"
                     "document.execCommand('selectAll');")
     time.sleep(0.3)
+    where = script(session, "const a = document.activeElement; return [a?.tagName, a?.className, a?.id,"
+                            " String(window.getSelection()).length, document.querySelectorAll('.cm-content').length,"
+                            " [...document.querySelectorAll('dialog')].filter(d => d.open).map(d => d.id)]")
     box = call("POST", f"/session/{session}/element",
                {"using": "css selector", "value": ".cm-content"})
     call("POST", f"/session/{session}/element/{next(iter(box.values()))}/value",
@@ -397,7 +408,7 @@ def type_sql(session, sql):
         if held == sql:
             return
         time.sleep(0.25)
-    raise SystemExit(f"FAIL: typed {sql!r}, the editor holds {held!r}")
+    raise SystemExit(f"FAIL: typed {sql!r}, the editor holds {held!r}; before typing: {where}")
 
 
 def builder_flow(session):
@@ -475,6 +486,10 @@ def workspace_flow(session):
     dead = script(session, "return [...document.querySelectorAll('.side .regions a')]"
                            ".filter(a => a.getAttribute('aria-disabled') === 'true').length")
     assert dead == 0, f"{dead} navigation entries lead nowhere"
+    # The project and database in the top bar open the switcher; nothing in it is clicked here.
+    script(session, "document.querySelector('#switch-project').click()")
+    wait_for(session, "return document.querySelector('#switch-dialog').open", "the switcher")
+    script(session, "document.querySelector('#switch-dialog').close()")
     go(session, "Activity")
     kinds = script(session, "return [...document.querySelectorAll('.act-entry summary .chip')]"
                             ".map(c => c.textContent.trim())")
@@ -516,6 +531,214 @@ def workspace_flow(session):
     wait_for(session, "return document.querySelector('#idx-note')?.textContent"
                       ".includes('emulator keeps no indexes')", "the emulator's index note")
     go(session, "Explorer")
+
+
+def at(path, method="GET", body=None):
+    """Read or write any document directly; None if it does not exist."""
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(
+        SCRATCH.replace("scratch/desk", path), data=data, method=method,
+        headers={"authorization": "Bearer owner", "content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            return json.load(reply).get("fields", {})
+    except urllib.error.HTTPError as error:
+        assert error.code == 404, error
+        return None
+
+
+def sql_becomes(session, test, what):
+    """Wait until the editor's text passes `test`."""
+    held = None
+    for _ in range(40):
+        held = script(session, SQL_TEXT)
+        if test(held):
+            return held
+        time.sleep(0.25)
+    raise SystemExit(f"FAIL: {what}; the editor holds {held!r}")
+
+
+def run_query(session, rows):
+    script(session, "document.querySelector('.query-bar .btn.primary').click()")
+    wait_for(session, "return !document.querySelector('.query-bar .btn.primary').textContent.includes('Running')"
+                      f" && document.querySelectorAll('.grid tbody tr').length === {rows}",
+             f"{rows} result rows")
+
+
+def or_group_flow(session):
+    """An OR group typed as SQL shows as a group; removing and rebuilding it rewrites the SQL."""
+    type_sql(session, "SELECT * FROM orders WHERE status = 'paid' AND (gift = true OR sequence > 5)")
+    shape = wait_for(session, """
+        const all = document.querySelectorAll('.b-cond').length;
+        return all === 3 && [document.querySelectorAll('.b-orhead').length,
+                             document.querySelectorAll('.b-cond.b-in-or').length];""",
+                     "the OR group in the builder")
+    assert shape == [1, 2], shape
+    script(session, "document.querySelector('.b-or-remove').click()")
+    sql_becomes(session, lambda sql: sql.replace("`", "") == "SELECT * FROM orders WHERE status = 'paid'",
+                "removing the OR group did not rewrite the query")
+    script(session, "document.querySelector('#b-add-or').click()")
+    wait_for(session, "return document.querySelectorAll('.b-cond.b-in-or').length === 2",
+             "two rows of a new OR group")
+    script(session, """
+        const put = (el, v, ev = 'input') => { el.value = v;
+            el.dispatchEvent(new Event(ev, {bubbles: true})); };
+        const row = (i) => document.querySelectorAll('.b-cond')[i];
+        put(row(1).querySelector('.b-field'), 'gift');
+        put(row(1).querySelector('.b-kind'), 'boolean', 'change');
+        put(row(2).querySelector('.b-field'), 'sequence');
+        put(row(2).querySelector('.b-op'), '>', 'change');
+        put(row(2).querySelector('.b-kind'), 'int64', 'change');""")
+    time.sleep(0.3)
+    script(session, """
+        const put = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', {bubbles: true})); };
+        const row = (i) => document.querySelectorAll('.b-cond')[i];
+        put(row(1).querySelector('.b-value'), 'true'); put(row(2).querySelector('.b-value'), '5');""")
+    sql_becomes(session, lambda sql: sql.replace("`", "").endswith(" AND (gift = TRUE OR sequence > 5)"),
+                "the rebuilt OR group is not in the query")
+
+
+def tabs_flow(session):
+    """Each query tab keeps its own text and rows; closing one brings the one before it forward."""
+    first = script(session, SQL_TEXT)
+    script(session, "document.querySelector('#new-query-tab').click()")
+    wait_for(session, "return document.querySelectorAll('#query-tabs .tab').length === 2", "a second query tab")
+    sql_becomes(session, lambda sql: sql == "", "the new tab is not empty")
+    type_sql(session, "SELECT * FROM pages LIMIT 2")
+    run_query(session, 2)
+    script(session, "document.querySelector('#query-tabs .tab button[role=tab]').click()")
+    sql_becomes(session, lambda sql: sql == first, "the first tab lost its text")
+    script(session, "document.querySelectorAll('#query-tabs .tab button[role=tab]')[1].click()")
+    sql_becomes(session, lambda sql: sql == "SELECT * FROM pages LIMIT 2", "the second tab lost its text")
+    wait_for(session, "return document.querySelectorAll('.grid tbody tr').length === 2", "the second tab's rows")
+    script(session, "document.querySelector('#query-tabs .tab-close').click()")
+    wait_for(session, "return document.querySelectorAll('#query-tabs .tab').length === 1", "one query tab")
+    sql_becomes(session, lambda sql: sql == first, "closing a tab did not return to the first")
+
+
+def live_flow(session):
+    """A watched query marks what another program changes, adds and deletes, until cleared."""
+    for doc in ("a", "b"):
+        at(f"livecheck/{doc}", "DELETE")
+    at("livecheck/a", "PATCH", {"fields": {"n": {"integerValue": "1"}}})
+    ran = "SELECT * FROM livecheck"
+    type_sql(session, ran)
+    run_query(session, 1)
+    script(session, "document.querySelector('#live-toggle').click()")
+    wait_for(session, "return document.querySelector('#live-toggle').getAttribute('aria-pressed') === 'true'",
+             "the live switch on")
+    time.sleep(1.5)
+    assert not script(session, "return !!document.querySelector('#live-banner')"), "the result itself was marked"
+    at("livecheck/a", "PATCH", {"fields": {"n": {"integerValue": "2"}}})
+    at("livecheck/b", "PATCH", {"fields": {"n": {"integerValue": "9"}}})
+    words = wait_for(session, "const t = document.querySelector('#live-banner')?.textContent;"
+                              "return t && t.includes('1 changed, 1 added') && t", "the live updates", tries=80)
+    assert "0 removed" in words, words
+    marks = script(session, "return [document.querySelectorAll('tr.live-changed').length,"
+                            " document.querySelectorAll('tr.live-added').length,"
+                            " document.querySelectorAll('.grid tbody tr').length]")
+    assert marks == [1, 1, 2], marks
+    at("livecheck/b", "DELETE")
+    wait_for(session, "return document.querySelector('#live-banner')?.textContent.includes('1 removed')"
+                      " && document.querySelectorAll('.grid tbody tr').length === 1", "the removed row", tries=80)
+    script(session, "document.querySelector('#clear-marks').click()")
+    wait_for(session, "return !document.querySelector('#live-banner')"
+                      " && !document.querySelector('tr.live-changed')", "the marks cleared")
+    script(session, "document.querySelector('#live-toggle').click()")
+    wait_for(session, "return document.querySelector('#live-toggle').getAttribute('aria-pressed') === 'false'",
+             "the live switch off")
+    assert not script(session, "return !!document.querySelector('#live-note')"), "the watch ended with a problem"
+    # Edited text can be put back; a result opens its collection in the Explorer.
+    type_sql(session, ran + " LIMIT 7")
+    wait_for(session, "return !!document.querySelector('#discard-edits')", "the discard button")
+    script(session, "document.querySelector('#discard-edits').click()")
+    sql_becomes(session, lambda sql: sql == ran, "discarding edits did not restore the query")
+    script(session, "document.querySelector('.grid tbody tr').click()")
+    wait_for(session, "return !!document.querySelector('#open-in-explorer:not(:disabled)')", "the inspector's link")
+    script(session, "document.querySelector('#open-in-explorer').click()")
+    wait_for(session, "return document.querySelector('.tabs .tab.front')?.textContent.trim() === 'livecheck'"
+                      " && document.querySelectorAll('.grid tbody tr').length === 1",
+             "the collection in the Explorer")
+
+
+def open_from_grid(session, doc_id):
+    script(session, "[...document.querySelectorAll('.grid tbody tr')]"
+                    f".find(r => r.querySelector('th.idc').textContent.trim() === '{doc_id}').click()")
+    wait_for(session, f"return document.querySelector('.insp-head h2')?.textContent === '{doc_id}'",
+             f"{doc_id} in the inspector")
+    script(session, "document.querySelector('#open-editor').click()")
+    wait_for(session, f"return document.querySelector('.ed-title h1')?.textContent === '{doc_id}'", "the editor")
+
+
+def recreate_flow(session):
+    """A deleted document's snapshot stays on the Explorer and can be written back."""
+    open_from_grid(session, "a")
+    script(session, "document.querySelector('#delete-open').click()")
+    wait_for(session, JS + "return $('#delete-dialog').open && !$('#delete-subs').textContent.includes('Listing')",
+             "the delete dialog")
+    script(session, JS + "set('#delete-confirm', 'a');")
+    wait_for(session, "return !document.querySelector('#delete-go').disabled", "delete enabled")
+    script(session, "document.querySelector('#delete-go').click()")
+    wait_for(session, "return document.querySelector('#deleted-banner')?.textContent.includes('/livecheck/a')",
+             "the deleted banner")
+    assert at("livecheck/a") is None, "the document was not deleted"
+    script(session, "document.querySelector('#recreate').click()")
+    wait_for(session, "return !document.querySelector('#deleted-banner')", "the banner to go")
+    assert at("livecheck/a") == {"n": {"integerValue": "2"}}, at("livecheck/a")
+    at("livecheck/a", "DELETE")
+
+
+def tree_flow(session):
+    """Expand all opens every level; delete with subcollections removes exactly what it listed."""
+    nested = {"mapValue": {"fields": {"a": {"mapValue": {"fields": {"b": {"integerValue": "1"}}}}}}}
+    docs = ("treecheck/root", "treecheck/root/kids/k1", "treecheck/root/kids/k1/toys/t1", "treecheck/other")
+    for doc in docs:
+        at(doc, "PATCH", {"fields": {"n": {"integerValue": "1"}, "m": nested}})
+    script(session, "document.querySelector('button[aria-label=\"Refresh collections\"]').click()")
+    wait_for(session, "return [...document.querySelectorAll('#collections button.lbl')]"
+                      ".some(b => b.textContent.trim() === 'treecheck')", "the new collection")
+    script(session, "[...document.querySelectorAll('#collections button.lbl')]"
+                    ".find(b => b.textContent.trim() === 'treecheck').click()")
+    wait_for(session, "return document.querySelector('.tabs .tab.front')?.textContent.trim() === 'treecheck'"
+                      " && document.querySelectorAll('.grid tbody tr').length === 2", "the two documents")
+    open_from_grid(session, "root")
+    closed = script(session, JS + "return rows().length")
+    script(session, "document.querySelector('#expand-all').click()")
+    wait_for(session, JS + f"return rows().length === {closed} + 2", "every level open")
+    script(session, "document.querySelector('#collapse-all').click()")
+    wait_for(session, JS + f"return rows().length === {closed}", "every level closed")
+    script(session, "document.querySelector('#more-actions').open = true;"
+                    "document.querySelector('#tree-open').click()")
+    summary = wait_for(session, "return document.querySelector('#tree-summary')?.textContent", "the tree listing")
+    assert "2 documents below it" in summary, summary
+    groups = script(session, "return document.querySelector('#tree-groups').textContent")
+    assert "/treecheck/root/kids" in groups and "/treecheck/root/kids/k1/toys" in groups, groups
+    assert script(session, "return document.querySelector('#tree-go').disabled")
+    script(session, JS + "set('#tree-confirm', 'root');")
+    wait_for(session, "return !document.querySelector('#tree-go').disabled", "tree delete enabled")
+    script(session, "document.querySelector('#tree-go').click()")
+    wait_for(session, "return document.querySelector('.toast')?.textContent"
+                      ".includes('Deleted /treecheck/root and 2 documents below it')", "the tree result")
+    left = [doc for doc in docs if at(doc) is not None]
+    assert left == ["treecheck/other"], left
+    at("treecheck/other", "DELETE")
+    go(session, "Activity")
+    kinds = script(session, "return [...document.querySelectorAll('.act-entry summary .chip')]"
+                            ".map(c => c.textContent.trim())")
+    assert kinds[0] == "Delete with subcollections", kinds
+    script(session, "document.querySelector('#details-toggle').click()")
+    go(session, "Explorer")
+    wait_for(session, "return document.querySelector('.app').classList.contains('no-insp')", "the details panel hidden")
+    script(session, "document.querySelector('#details-toggle').click()")
+
+
+def studio_flow(session):
+    go(session, "Query Studio")
+    or_group_flow(session)
+    tabs_flow(session)
+    live_flow(session)
+    recreate_flow(session)
+    tree_flow(session)
 
 
 def sub(method="GET", body=None):
@@ -641,6 +864,7 @@ def main():
         paging_flow(session)
         bulk_flow(session)
         workspace_flow(session)
+        studio_flow(session)
         # G1.4: an appearance choice survives a restart of the app.
         script(session, """
             [...document.querySelectorAll('.regions a')].find(a => a.textContent.includes('Settings')).click();""")
@@ -668,6 +892,10 @@ def main():
               "activity listed every write, the builder wrote, ran and exported a query and left an aggregate alone, "
               "run details and recent runs shown, "
               "a query was saved, run and deleted, no dead navigation, "
+              "an OR group was read, removed and rebuilt, query tabs kept their own text and rows, "
+              "live updates marked a change, an add and a delete and were cleared, "
+              "edits were discarded, a result opened in the Explorer, a deleted document was recreated, "
+              "expand and collapse all, delete with subcollections removed exactly what it listed, "
               "appearance kept across a restart")
     finally:
         driver.terminate()

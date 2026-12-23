@@ -54,6 +54,7 @@ pub(crate) fn QueryStudio() -> impl IntoView {
     let saved_as = move || app.saved_as();
     let builder = RwSignal::new(true);
     view! {
+        <QueryTabs />
         <div class="studio-head">
             <h1>"Query Studio"</h1>
             <div class="insp-tabs" role="tablist" aria-label="How the query is edited">
@@ -87,8 +88,55 @@ pub(crate) fn QueryStudio() -> impl IntoView {
             <crate::runs::RecentRuns />
         </div>
         <crate::explorer::PageNotice />
+        <crate::live::LiveBanner />
         <crate::runs::IndexNotice />
         <crate::results::Results explorer=false />
+    }
+}
+
+/// A short name for a query tab: the collection it reads, or its number while it is empty.
+fn tab_name(number: usize, sql: &str) -> String {
+    let source = ef_query::parse(sql).ok().map(|query| {
+        if query.source.all_descendants {
+            format!("{} (group)", query.source.collection_id)
+        } else {
+            query.source.collection_id
+        }
+    });
+    source.unwrap_or_else(|| format!("Query {number}"))
+}
+
+/// One tab per query. Each keeps its own text, results and place in them.
+#[component]
+fn QueryTabs() -> impl IntoView {
+    let app = expect_context::<App>();
+    view! {
+        <div class="tabs" id="query-tabs" role="tablist" aria-label="Query tabs">
+            {move || app.query_tabs().into_iter().enumerate().map(|(place, (index, sql))| {
+                let front = move || app.front_query_tab() == index;
+                let name = tab_name(place + 1, &sql);
+                let close_label = format!("Close {name}");
+                view! {
+                    <span class="tab" class:front=front>
+                        <button role="tab" title=sql aria-selected=move || if front() { "true" } else { "false" }
+                            tabindex=move || if front() { "0" } else { "-1" }
+                            on:click=move |_| app.show_query_tab(index)>
+                            {icon(Icon::Code)} <span class="mono">{name}</span>
+                        </button>
+                        {(place != 0).then(|| view! {
+                            <button class="tab-close" aria-label=close_label
+                                on:click=move |_| app.close_query_tab(index)>
+                                {icon(Icon::Close)}
+                            </button>
+                        })}
+                    </span>
+                }
+            }).collect_view()}
+            <button id="new-query-tab" class="btn icon quiet small" aria-label="New query tab" title="New query tab"
+                on:click=move |_| app.new_query_tab()>
+                {icon(Icon::Plus)}
+            </button>
+        </div>
     }
 }
 
@@ -189,6 +237,24 @@ fn QueryBar(parsed: Parsed) -> impl IntoView {
                 {move || if app.busy.get() { "Running…" } else { "Run" }}
             </button>
             <span class="kbd" aria-hidden="true">{run_shortcut()}</span>
+            <crate::live::LiveSwitch />
+            <Show when=move || app.busy.get()>
+                <button id="stop-waiting" class="btn small" title="The answer, if one comes, is dropped"
+                    on:click=move |_| app.stop_waiting()>
+                    "Stop waiting"
+                </button>
+            </Show>
+            <Show when=move || app.loaded.with(|l| l.as_ref().is_some_and(|l| app.sql.with(|sql| *sql != l.sql)))>
+                <button id="discard-edits" class="btn quiet small"
+                    title="Put back the text of the query whose results are shown"
+                    on:click=move |_| {
+                        if let Some(ran) = app.loaded.with_untracked(|l| l.as_ref().map(|l| l.sql.clone())) {
+                            app.sql.set(ran);
+                        }
+                    }>
+                    "Discard edits"
+                </button>
+            </Show>
             <div class="query-says" role="status">
                 {move || {
                     if empty() {

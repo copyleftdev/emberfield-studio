@@ -13,9 +13,8 @@
 )]
 
 use aws_lc_rs::encoding::AsDer as _;
-use axum::extract::Path;
-use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
+use axum::body::Body;
+use axum::routing::post;
 use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -49,33 +48,50 @@ fn key_file() -> String {
     .to_string()
 }
 
-async fn projects(headers: HeaderMap) -> (StatusCode, Json<Value>) {
-    assert_eq!(headers["authorization"], "Bearer owner");
-    (
-        StatusCode::OK,
-        Json(json!({"projects": [
-            {"projectId": "demo-emberfield", "displayName": "Demo"},
-            {"projectId": "another-project", "displayName": "Another"},
-        ]})),
-    )
+async fn projects(request: axum::extract::Request) -> axum::http::Response<Body> {
+    use ef_fake::resourcemanager::{SearchProjectsRequest, SearchProjectsResponse};
+    ef_fake::unary(request, |headers, _: SearchProjectsRequest| {
+        assert_eq!(headers["authorization"], "Bearer owner");
+        Ok(SearchProjectsResponse {
+            projects: vec![
+                ef_fake::project("demo-emberfield", "Demo"),
+                ef_fake::project("another-project", "Another"),
+                ef_fake::project("hidden-project", "Hidden"),
+                ef_fake::project("no-api", "No API"),
+            ],
+            next_page_token: String::new(),
+        })
+    })
+    .await
 }
 
-async fn databases(Path(project): Path<String>) -> (StatusCode, Json<Value>) {
-    let name = |id: &str| format!("projects/{project}/databases/{id}");
-    match project.as_str() {
-        "demo-emberfield" => (
-            StatusCode::OK,
-            Json(json!({"databases": [
-                {"name": name("(default)"), "type": "FIRESTORE_NATIVE", "locationId": "nam5", "databaseEdition": "STANDARD"},
-                {"name": name("legacy"), "type": "DATASTORE_MODE", "locationId": "nam5", "databaseEdition": "STANDARD"},
-            ]})),
-        ),
-        "hidden-project" => (
-            StatusCode::FORBIDDEN,
-            Json(json!({"error": {"message": "denied"}})),
-        ),
-        _ => (StatusCode::OK, Json(json!({}))),
-    }
+async fn databases(request: axum::extract::Request) -> axum::http::Response<Body> {
+    use ef_fake::admin::database::{DatabaseEdition, DatabaseType};
+    use ef_fake::admin::{ListDatabasesRequest, ListDatabasesResponse};
+    ef_fake::unary(request, |_, asked: ListDatabasesRequest| {
+        let project = asked.parent.trim_start_matches("projects/");
+        let standard = Some(DatabaseEdition::Standard);
+        let databases = match project {
+            "demo-emberfield" => vec![
+                ef_fake::database(project, "(default)", DatabaseType::FirestoreNative, standard, "nam5"),
+                ef_fake::database(project, "legacy", DatabaseType::DatastoreMode, standard, "nam5"),
+            ],
+            "hidden-project" => return Err((ef_fake::code::PERMISSION_DENIED, "denied".to_owned())),
+            "no-api" => {
+                return Err((
+                    ef_fake::code::PERMISSION_DENIED,
+                    "Cloud Firestore API has not been used in project no-api before or it is disabled."
+                        .to_owned(),
+                ));
+            }
+            _ => Vec::new(),
+        };
+        Ok(ListDatabasesResponse {
+            databases,
+            unreachable: Vec::new(),
+        })
+    })
+    .await
 }
 
 struct World {
@@ -93,25 +109,32 @@ impl Drop for World {
 
 /// A service whose Google endpoints are local fakes, with a gcloud directory holding
 /// application-default credentials and a configured project.
-async fn indexes(Path((project, database)): Path<(String, String)>) -> Json<Value> {
-    let name =
-        format!("projects/{project}/databases/{database}/collectionGroups/orders/indexes/A1");
-    Json(
-        json!({"indexes": [{"name": name, "queryScope": "COLLECTION", "state": "READY",
-        "fields": [{"fieldPath": "status", "order": "ASCENDING"},
-                   {"fieldPath": "total", "order": "DESCENDING"}]}]}),
-    )
+async fn indexes(request: axum::extract::Request) -> axum::http::Response<Body> {
+    use ef_fake::admin::{ListIndexesRequest, ListIndexesResponse};
+    ef_fake::unary(request, |_, asked: ListIndexesRequest| {
+        let at = asked.parent.trim_end_matches("/-");
+        Ok(ListIndexesResponse {
+            indexes: vec![ef_fake::index(
+                &format!("{at}/orders/indexes/A1"),
+                false,
+                true,
+                &[
+                    ("status", ef_fake::Mode::Ascending),
+                    ("total", ef_fake::Mode::Descending),
+                ],
+            )],
+            next_page_token: String::new(),
+        })
+    })
+    .await
 }
 
 async fn world(tag: &str, grpc: Option<String>) -> World {
     let app = Router::new()
         .route("/token", post(token))
-        .route("/v3/projects:search", get(projects))
-        .route("/v1/projects/{project}/databases", get(databases))
-        .route(
-            "/v1/projects/{project}/databases/{database}/collectionGroups/-/indexes",
-            get(indexes),
-        );
+        .route(ef_fake::SEARCH_PROJECTS, post(projects))
+        .route(ef_fake::LIST_DATABASES, post(databases))
+        .route(ef_fake::LIST_INDEXES, post(indexes));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -204,7 +227,15 @@ async fn gcloud_credentials_are_found_and_projects_and_databases_listed() {
         panic!("expected projects");
     };
     let ids: Vec<&str> = list.projects.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, ["another-project", "demo-emberfield"]);
+    assert_eq!(
+        ids,
+        [
+            "another-project",
+            "demo-emberfield",
+            "hidden-project",
+            "no-api"
+        ]
+    );
 
     let Response::Databases(list) = world
         .service
@@ -519,4 +550,87 @@ async fn a_google_connection_lists_its_databases_indexes() {
         }
         other => panic!("expected an index list, got {other:?}"),
     }
+}
+
+/// What a scan says of each project, as `id: state (databases)`.
+async fn scan_lines(service: &Service) -> Vec<String> {
+    let scan = Request::ScanProjects {
+        account: "gcloud".into(),
+    };
+    let Response::ProjectScan(scan) = service.handle(scan).await else {
+        panic!("expected a scan");
+    };
+    assert!(!scan.partial);
+    scan.projects
+        .iter()
+        .map(|p| {
+            let databases: Vec<&str> = p.databases.iter().map(|d| d.id.as_str()).collect();
+            format!("{}: {:?} [{}]", p.id, p.state, databases.join(", "))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_login_is_scanned_for_databases_and_the_chosen_ones_are_kept() {
+    let world = world("import", emulator()).await;
+    assert_eq!(
+        scan_lines(&world.service).await,
+        [
+            "another-project: NoDatabases []",
+            "demo-emberfield: Firestore [(default), legacy]",
+            "hidden-project: NoAccess []",
+            "no-api: ApiOff []",
+        ]
+    );
+    let item = |database: &str| ef_api::SavedConnection {
+        account: "gcloud".into(),
+        project: "demo-emberfield".into(),
+        project_name: "Demo".into(),
+        database: database.into(),
+        environment: None,
+    };
+    let saved = |response: Response| match response {
+        Response::Status(status) => status.saved,
+        other => panic!("expected a status, got {other:?}"),
+    };
+    let import = Request::ImportConnections {
+        items: vec![item("(default)"), item("reports")],
+    };
+    assert_eq!(saved(world.service.handle(import.clone()).await).len(), 2);
+    // Importing the same databases again keeps one of each.
+    assert_eq!(saved(world.service.handle(import).await).len(), 2);
+    let nameless = Request::ImportConnections {
+        items: vec![item("")],
+    };
+    assert_eq!(
+        kind(&world.service.handle(nameless).await).0,
+        ErrorKind::Invalid
+    );
+    let left = saved(
+        world
+            .service
+            .handle(Request::RemoveConnection {
+                item: item("reports"),
+            })
+            .await,
+    );
+    assert_eq!(left, [item("(default)")]);
+
+    // Connecting records the label, so it is asked for once.
+    if emulator().is_none() {
+        return;
+    }
+    let connect = Request::ConnectGoogle {
+        account: "gcloud".into(),
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+        environment: Environment::Staging,
+    };
+    let labelled = saved(world.service.handle(connect).await);
+    assert_eq!(labelled[0].environment, Some(Environment::Staging));
+    assert_eq!(
+        status(&world.service).await.saved,
+        labelled,
+        "kept across a status read"
+    );
 }

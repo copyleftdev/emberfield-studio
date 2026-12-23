@@ -51,6 +51,38 @@ fn place(path: &[Step]) -> String {
 }
 
 /// The field table and, in a draft, the form that adds a value.
+/// Add a field to the document, and open or close every map and array at once.
+fn tree_tools(
+    app: App,
+    expanded: RwSignal<BTreeSet<String>>,
+    target: RwSignal<Vec<Step>>,
+) -> impl IntoView {
+    view! {
+        <div class="ftool">
+            <Show when=move || drafting(app)>
+                <button id="add-top" class="btn small" on:click=move |_| {
+                    target.set(Vec::new());
+                    bridge::reveal("add-name");
+                    bridge::focus_element("add-name");
+                }>
+                    {icon(Icon::Plus)} "Add field…"
+                </button>
+            </Show>
+            <button id="expand-all" class="btn small quiet" on:click=move |_| {
+                let all = app.editor.with_untracked(|e| {
+                    e.as_ref().map(|doc| ef_core::inspect::container_keys(shown(doc))).unwrap_or_default()
+                });
+                expanded.set(all);
+            }>
+                {icon(Icon::ChevronDown)} "Expand all"
+            </button>
+            <button id="collapse-all" class="btn small quiet" on:click=move |_| expanded.set(BTreeSet::new())>
+                {icon(Icon::ChevronRight)} "Collapse all"
+            </button>
+        </div>
+    }
+}
+
 #[component]
 pub(crate) fn FieldsTab() -> impl IntoView {
     let app = expect_context::<App>();
@@ -85,6 +117,7 @@ pub(crate) fn FieldsTab() -> impl IntoView {
                 "Read-only view. Start a draft to edit."
             }}
         </p>
+        {tree_tools(app, expanded, target)}
         <div class="ed-table" role="table" aria-label="Fields">
             <div class="ed-row ed-headrow" role="row">
                 <span role="columnheader">"Field"</span>

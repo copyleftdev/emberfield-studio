@@ -17,6 +17,7 @@ pub(crate) fn Explorer() -> impl IntoView {
     let app = expect_context::<App>();
     view! {
         <Tabs />
+        <DeletedBanner />
         <Show
             when=move || app.front_tab().is_some()
             fallback=|| view! {
@@ -35,6 +36,46 @@ pub(crate) fn Explorer() -> impl IntoView {
             <Results explorer=true />
         </Show>
         <FilterDialog />
+    }
+}
+
+/// The last document deleted in this session: its snapshot is still here, to copy or to write
+/// back as a new document.
+#[component]
+fn DeletedBanner() -> impl IntoView {
+    let app = expect_context::<App>();
+    let path = move || app.deleted.with(|d| d.as_ref().map(|d| d.path.clone()));
+    let copy = move |_| {
+        let text = app.deleted.with_untracked(|d| {
+            d.as_ref()
+                .map(|d| ef_value::encode_pretty(&ef_value::Value::Map(d.fields.clone())))
+        });
+        if let Some(text) = text {
+            bridge::copy_text(&text);
+            app.say("Last snapshot copied as typed JSON");
+        }
+    };
+    view! {
+        <Show when=move || path().is_some()>
+            <div class="banner" id="deleted-banner" role="status">
+                {icon(Icon::Trash)}
+                <span class="grow">
+                    "Deleted " <b class="mono">{move || path().map(|p| format!("/{p}"))}</b>
+                    ". Its last snapshot is kept here until you leave this connection. Recreating \
+                     writes a new document at the same path with new created and updated times."
+                </span>
+                <button id="copy-snapshot" class="btn small" on:click=copy>
+                    {icon(Icon::Copy)} "Copy last snapshot as JSON"
+                </button>
+                <button id="recreate" class="btn small" disabled=move || !app.writable()
+                    on:click=move |_| app.undo_delete()>
+                    {icon(Icon::FileJson)} "Recreate as new document"
+                </button>
+                <button class="btn icon quiet small" aria-label="Dismiss" on:click=move |_| app.deleted.set(None)>
+                    {icon(Icon::Close)}
+                </button>
+            </div>
+        </Show>
     }
 }
 
@@ -309,6 +350,29 @@ fn Tray() -> impl IntoView {
         bridge::copy_text(&ids.join("\n"));
         app.say(&format!("{} document IDs copied", ids.len()));
     };
+    // The selected documents as one JSON array: each with its path and its typed fields.
+    let export = move |_| {
+        let docs: Vec<serde_json::Value> = app.loaded.with_untracked(|l| {
+            l.as_ref()
+                .map(|l| {
+                    visible_rows(l, "")
+                        .into_iter()
+                        .filter(|(_, doc)| app.checked.with_untracked(|c| c.contains(&doc.path)))
+                        .map(|(_, doc)| {
+                            serde_json::json!({
+                                "path": doc.path,
+                                "fields": ef_value::encode_fields(&doc.fields),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        });
+        let count = docs.len();
+        let text = serde_json::to_string_pretty(&docs).unwrap_or_default();
+        bridge::copy_text(&text);
+        app.say(&format!("{count} documents copied as typed JSON"));
+    };
     let bulk = crate::bulk::Bulk::new();
     let why = move || {
         if app.writable() {
@@ -333,6 +397,10 @@ fn Tray() -> impl IntoView {
                     {icon(Icon::Trash)} "Delete…"
                 </button>
                 <button class="btn quiet small" on:click=copy>{icon(Icon::Copy)} "Copy IDs"</button>
+                <button id="export-selected" class="btn quiet small" on:click=export
+                    title="Copy the selected documents as typed JSON">
+                    {icon(Icon::FileJson)} "Export selected"
+                </button>
                 <button class="btn icon quiet small" aria-label="Clear selection"
                     on:click=move |_| app.checked.update(std::collections::BTreeSet::clear)>
                     {icon(Icon::Close)}

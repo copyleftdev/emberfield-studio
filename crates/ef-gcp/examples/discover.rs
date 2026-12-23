@@ -46,6 +46,9 @@ async fn main() {
         ),
         Err(error) => println!("projects: FAILED {error}"),
     }
+    if std::env::var_os("EF_SCAN").is_some() {
+        scan(&google).await;
+    }
     let Some(project) = fallback else { return };
     let databases = match google.databases(&project).await {
         Ok(databases) => databases,
@@ -67,6 +70,19 @@ async fn main() {
             project: project.clone(),
             database: database.id.clone(),
         };
+        match google.indexes(&target).await {
+            Ok(found) => println!(
+                "     composite indexes: {} (partial: {}), states and modes all named: {}",
+                found.indexes.len(),
+                found.partial,
+                found.indexes.iter().all(|index| !index.state.is_empty()
+                    && index.fields.iter().all(|field| !field.mode.is_empty()))
+            ),
+            Err(ef_gcp::Error::Status { failure, .. }) => {
+                println!("     indexes: refused ({failure:?})")
+            }
+            Err(_) => println!("     indexes: FAILED"),
+        }
         match google.connect(target).await {
             Ok(mut client) => match client.list_collection_ids(None, None).await {
                 Ok(page) => {
@@ -103,4 +119,26 @@ async fn main() {
             Err(error) => println!("     connect: FAILED {error}"),
         }
     }
+}
+
+/// Ask every visible project for its databases and print how the answers fall out. Counts only.
+async fn scan(google: &Google) {
+    let Ok(found) = google.projects().await else {
+        return;
+    };
+    let (mut with, mut databases, mut empty, mut refused, mut failed) = (0, 0, 0, 0, 0);
+    for project in &found.projects {
+        match google.databases(&project.id).await {
+            Ok(list) if list.is_empty() => empty += 1,
+            Ok(list) => {
+                with += 1;
+                databases += list.len();
+            }
+            Err(ef_gcp::Error::Status { .. }) => refused += 1,
+            Err(_) => failed += 1,
+        }
+    }
+    println!(
+        "scan: {with} projects with Firestore ({databases} databases), {empty} with none, {refused} refused, {failed} failed"
+    );
 }

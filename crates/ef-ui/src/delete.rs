@@ -65,6 +65,48 @@ fn subcollection_words(listed: &Listed) -> String {
     }
 }
 
+/// Why the last write failed. When its outcome is unknown it offers to look at the server, and
+/// what looking found is shown here too.
+#[component]
+pub(crate) fn WriteProblem(
+    id: &'static str,
+    label: &'static str,
+    title: &'static str,
+    check: Callback<()>,
+) -> impl IntoView {
+    let app = expect_context::<App>();
+    let unknown = move || {
+        app.editor_error.with(|e| {
+            e.as_ref()
+                .is_some_and(|e| e.kind == ef_api::ErrorKind::OutcomeUnknown)
+        })
+    };
+    view! {
+        <Show when=move || app.editor_error.with(Option::is_some)>
+            <div class="banner err" role="alert">
+                {icon(Icon::CircleAlert)}
+                <span class="grow">
+                    <b>{move || app.editor_error.with(|e| e.as_ref().map(|e| failure_title(e.kind)))}</b>
+                    " "
+                    {move || app.editor_error.with(|e| e.as_ref().map(|e| e.message.clone()))}
+                </span>
+                <Show when=unknown>
+                    <button id=id class="btn small" title=title disabled=move || app.editor_busy.get()
+                        on:click=move |_| check.run(())>
+                        {label}
+                    </button>
+                </Show>
+            </div>
+        </Show>
+        <Show when=move || app.editor_note.with(Option::is_some)>
+            <div class="banner" id="write-note" role="status">
+                {icon(Icon::CircleCheck)}
+                <span class="grow">{move || app.editor_note.get()}</span>
+            </div>
+        </Show>
+    }
+}
+
 /// The delete dialog. `opened` counts the times it was opened, so each opening lists afresh.
 #[component]
 pub(crate) fn DeleteDialog(opened: RwSignal<u32>) -> impl IntoView {
@@ -85,15 +127,16 @@ pub(crate) fn DeleteDialog(opened: RwSignal<u32>) -> impl IntoView {
     let wrong = move || typed.with(|t| !t.is_empty() && *t != id());
     let close = move || {
         app.editor_error.set(None);
+        app.editor_note.set(None);
         bridge::close_dialog(DIALOG);
     };
-    let delete = move |_| {
-        let stay = listed.with_untracked(|l| match l {
+    let stay = move || {
+        listed.with_untracked(|l| match l {
             Some(Ok(ids)) => ids.len(),
             _ => 0,
-        });
-        app.delete_editor(stay, move || bridge::close_dialog(DIALOG));
+        })
     };
+    let delete = move |_| app.delete_editor(stay(), move || bridge::close_dialog(DIALOG));
     view! {
         <dialog id=DIALOG aria-labelledby="delete-title">
             <div class="dlg-body">
@@ -118,16 +161,9 @@ pub(crate) fn DeleteDialog(opened: RwSignal<u32>) -> impl IntoView {
                 <Show when=wrong>
                     <p class="err-text">{icon(Icon::CircleAlert)} "Doesn’t match. Exact and case-sensitive."</p>
                 </Show>
-                <Show when=move || app.editor_error.with(Option::is_some)>
-                    <div class="banner err" role="alert">
-                        {icon(Icon::CircleAlert)}
-                        <span class="grow">
-                            <b>{move || app.editor_error.with(|e| e.as_ref().map(|e| failure_title(e.kind)))}</b>
-                            " "
-                            {move || app.editor_error.with(|e| e.as_ref().map(|e| e.message.clone()))}
-                        </span>
-                    </div>
-                </Show>
+                <WriteProblem id="check-document" label="Check document"
+                    title="Read the path and see whether the document is still there"
+                    check=Callback::new(move |()| app.check_deleted(stay(), move || bridge::close_dialog(DIALOG))) />
                 <div class="dlg-actions">
                     <button class="btn" on:click=move |_| close()>"Cancel"</button>
                     <button id="delete-go" class="btn danger" on:click=delete

@@ -99,6 +99,21 @@ pub enum Request {
         /// The draft.
         draft: SavedDraft,
     },
+    /// Every project an account can see, each with its Firestore databases. Names and settings.
+    ScanProjects {
+        /// The account's ID.
+        account: String,
+    },
+    /// Keep these connections for one-click return. Answers with the status.
+    ImportConnections {
+        /// The connections to keep.
+        items: Vec<SavedConnection>,
+    },
+    /// Forget a saved connection. Answers with the status.
+    RemoveConnection {
+        /// The connection to forget.
+        item: SavedConnection,
+    },
     /// The composite indexes of the live connection's database. Definitions only.
     ListIndexes,
     /// The queries saved for the live connection's database.
@@ -133,6 +148,24 @@ pub enum Request {
         /// The document's `update_time` when it was read, RFC 3339: the delete's precondition.
         base_update_time: String,
     },
+    /// Every document stored below a document: in its subcollections, and in theirs. Names and
+    /// update times only.
+    ListTree {
+        /// The document path below the root.
+        path: String,
+    },
+    /// Watch a query for live updates, replacing any watch already running. Firestore sends
+    /// the query's present result first, which is billed like a run of it.
+    Watch {
+        /// The query text.
+        sql: String,
+        /// The limit to use when the text has none.
+        default_limit: i32,
+    },
+    /// What the watch has received since the last poll.
+    PollWatch,
+    /// Stop watching.
+    Unwatch,
     /// Drop the connection.
     Disconnect,
     /// One page of collection IDs under the root, or under the document at `parent`.
@@ -242,6 +275,12 @@ pub enum Response {
     Draft(Option<SavedDraft>),
     /// The answer to [`Request::ListIndexes`].
     Indexes(IndexList),
+    /// The answer to [`Request::ScanProjects`].
+    ProjectScan(ProjectScan),
+    /// The answer to [`Request::ListTree`].
+    Tree(Tree),
+    /// The answer to [`Request::Watch`] and [`Request::PollWatch`].
+    Watch(WatchState),
     /// The saved queries, by name: the answer to the saved-query requests.
     Queries(Vec<SavedQuery>),
     /// A write was applied.
@@ -280,6 +319,110 @@ pub struct Status {
     pub accounts: Vec<Account>,
     /// Databases connected to before, most recent first, for one-click return.
     pub recent: Vec<Recent>,
+    /// Connections imported from a Google account, by project.
+    #[serde(default)]
+    pub saved: Vec<SavedConnection>,
+}
+
+/// A Google Cloud database kept for one-click return.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedConnection {
+    /// The account's ID.
+    pub account: String,
+    /// The project ID.
+    pub project: String,
+    /// The project's display name, as it was when imported.
+    pub project_name: String,
+    /// The database ID.
+    pub database: String,
+    /// The label, once one was chosen. Never guessed from a name.
+    pub environment: Option<Environment>,
+}
+
+/// One thing a watched query's stream said.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchChange {
+    /// A document is in the result with these contents: new to it, or changed. The first of
+    /// these, before the watch is live, are the result as it stood when the watch began.
+    Upsert {
+        /// The document.
+        document: Document,
+    },
+    /// A document left the result: deleted, or no longer matching.
+    Gone {
+        /// Its path below the root.
+        path: String,
+    },
+}
+
+/// What a watch has to report.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WatchState {
+    /// The server has sent the whole present result; what follows are changes as they happen.
+    pub live: bool,
+    /// What arrived since the last poll, in order.
+    pub changes: Vec<WatchChange>,
+    /// Why the watch ended, once it has.
+    pub ended: Option<String>,
+}
+
+/// One document below another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeDoc {
+    /// The document path below the root.
+    pub path: String,
+    /// When it last changed, RFC 3339, if the server said: the precondition for deleting it.
+    pub update_time: Option<String>,
+}
+
+/// The answer to [`Request::ListTree`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tree {
+    /// The documents, parents before their children.
+    pub docs: Vec<TreeDoc>,
+    /// There are more documents than were listed.
+    pub partial: bool,
+}
+
+/// What a scan found in one project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanState {
+    /// It has Firestore databases.
+    Firestore,
+    /// Firestore is on and there is no database.
+    NoDatabases,
+    /// The Firestore API is not enabled in the project.
+    ApiOff,
+    /// The account may not list the project's databases.
+    NoAccess,
+    /// The question could not be answered; the note says why.
+    Failed,
+}
+
+/// One project of a scan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScannedProject {
+    /// The project ID.
+    pub id: String,
+    /// The display name.
+    pub name: String,
+    /// What was found.
+    pub state: ScanState,
+    /// Its databases, the default one first.
+    pub databases: Vec<DatabaseInfo>,
+    /// Google's own words when it refused or failed.
+    pub note: Option<String>,
+}
+
+/// The answer to [`Request::ScanProjects`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectScan {
+    /// The projects, by ID.
+    pub projects: Vec<ScannedProject>,
+    /// The account sees more projects than were scanned.
+    pub partial: bool,
 }
 
 /// A Google account the shell holds a credential for. The credential itself never appears.

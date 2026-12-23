@@ -665,3 +665,168 @@ async fn saved_queries_are_kept_by_name_per_database_and_an_emulator_keeps_no_in
         other => panic!("expected an index list, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn everything_below_a_document_is_listed_parents_first_and_nothing_beside_it() {
+    let Some(host) = host() else { return };
+    let service = service(Env {
+        emulator_host: Some(host.clone()),
+        temp_dir: std::env::temp_dir(),
+        ..Env::default()
+    });
+    let connect = Request::ConnectEmulator {
+        host,
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    assert!(matches!(service.handle(connect).await, Response::Status(_)));
+    let make = |path: &str| Request::CreateDocument {
+        path: path.into(),
+        fields: serde_json::from_value(serde_json::json!({"n": {"integerValue": "1"}})).unwrap(),
+    };
+    let paths = [
+        "treetest/root",
+        "treetest/root/a/a1",
+        "treetest/root/a/a2",
+        "treetest/root/a/a1/deep/d1",
+        "treetest/root/b/b1",
+        "treetest/sibling",
+        "treetest/sibling/a/x1",
+    ];
+    for path in paths {
+        // A run before this one may have left the document; either way it is there now.
+        let _made = service.handle(make(path)).await;
+    }
+    let Response::Tree(tree) = service
+        .handle(Request::ListTree {
+            path: "treetest/root".into(),
+        })
+        .await
+    else {
+        panic!("expected a tree");
+    };
+    assert!(!tree.partial);
+    let listed: Vec<&str> = tree.docs.iter().map(|doc| doc.path.as_str()).collect();
+    assert_eq!(
+        listed,
+        [
+            "treetest/root/a/a1",
+            "treetest/root/a/a2",
+            "treetest/root/b/b1",
+            "treetest/root/a/a1/deep/d1",
+        ]
+    );
+    assert!(tree.docs.iter().all(|doc| doc.update_time.is_some()));
+    let not_a_document = Request::ListTree {
+        path: "treetest".into(),
+    };
+    assert_eq!(
+        kind(&service.handle(not_a_document).await),
+        ErrorKind::Invalid
+    );
+}
+
+/// Poll the watch until `enough` says so, gathering what arrives. Half a second at most per
+/// wait and twenty waits: a bound on the test, not a tuned value.
+async fn gather(
+    service: &Service,
+    enough: impl Fn(bool, &[ef_api::WatchChange]) -> bool,
+) -> (bool, Vec<ef_api::WatchChange>) {
+    let mut all = Vec::new();
+    let mut live = false;
+    for _wait in 0..20 {
+        let Response::Watch(state) = service.handle(Request::PollWatch).await else {
+            panic!("expected a watch state");
+        };
+        assert_eq!(state.ended, None);
+        live |= state.live;
+        all.extend(state.changes);
+        if enough(live, &all) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    (live, all)
+}
+
+/// What a watch said, as `+path` and `-path`.
+fn said(changes: &[ef_api::WatchChange]) -> Vec<String> {
+    changes
+        .iter()
+        .map(|change| match change {
+            ef_api::WatchChange::Upsert { document } => format!("+{}", document.path),
+            ef_api::WatchChange::Gone { path } => format!("-{path}"),
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watched_query_reports_its_result_then_each_change_and_stops_when_told() {
+    let Some(host) = host() else { return };
+    let service = service(Env {
+        emulator_host: Some(host.clone()),
+        temp_dir: std::env::temp_dir(),
+        ..Env::default()
+    });
+    assert_eq!(
+        kind(&service.handle(Request::PollWatch).await),
+        ErrorKind::Invalid
+    );
+    let connect = Request::ConnectEmulator {
+        host,
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    assert!(matches!(service.handle(connect).await, Response::Status(_)));
+    // A collection of this run's own, so an earlier run's documents are not in the way.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let collection = format!("watch{stamp}");
+    let make = |id: &str, n: i64| Request::CreateDocument {
+        path: format!("{collection}/{id}"),
+        fields: serde_json::from_value(serde_json::json!({"n": {"integerValue": n.to_string()}}))
+            .unwrap(),
+    };
+    assert!(matches!(
+        service.handle(make("w1", 1)).await,
+        Response::Written { .. }
+    ));
+    let watch = Request::Watch {
+        sql: format!("SELECT * FROM {collection}"),
+        default_limit: 50,
+    };
+    assert!(matches!(service.handle(watch).await, Response::Watch(_)));
+    let (live, first) = gather(&service, |live, _| live).await;
+    assert!(live, "the watch never became live");
+    assert_eq!(said(&first), [format!("+{collection}/w1")]);
+
+    // A new document, then a delete of the first: both arrive, in order.
+    assert!(matches!(
+        service.handle(make("w2", 2)).await,
+        Response::Written { .. }
+    ));
+    let ef_api::WatchChange::Upsert { document } = &first[0] else {
+        panic!("expected the first document");
+    };
+    let delete = Request::DeleteDocument {
+        path: document.path.clone(),
+        base_update_time: document.update_time.clone().unwrap(),
+    };
+    assert!(matches!(
+        service.handle(delete).await,
+        Response::Deleted { .. }
+    ));
+    let (_, later) = gather(&service, |_, all| all.len() >= 2).await;
+    assert_eq!(
+        said(&later),
+        [format!("+{collection}/w2"), format!("-{collection}/w1")]
+    );
+
+    assert_eq!(service.handle(Request::Unwatch).await, Response::Done);
+    assert_eq!(
+        kind(&service.handle(Request::PollWatch).await),
+        ErrorKind::Invalid
+    );
+}

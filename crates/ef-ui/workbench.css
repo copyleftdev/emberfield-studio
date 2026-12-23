@@ -391,3 +391,40 @@ main .query { margin: 8px 16px 0; }
 .rr-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
 .index-need { margin: 0 16px 8px; padding: 10px 12px; }
 .index-need .dlg-actions { justify-content: flex-start; margin: 8px 0; }
+
+/* ---- import and switch ---- */
+#import-dialog, #switch-dialog { width: min(760px, calc(100vw - 32px)); }
+.imp-list { list-style: none; margin: 0 0 12px; padding: 0; max-height: 380px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.imp-project { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.imp-project:last-child { border-bottom: 0; }
+.imp-project.out { color: var(--secondary); }
+.imp-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.imp-head .note, .imp-db .note { font-size: 12px; color: var(--secondary); }
+.imp-db { display: flex; align-items: center; gap: 8px; padding: 4px 0 0 12px; }
+.imp-db.disabled { color: var(--muted); }
+.imp-label { font-size: 12px; display: flex; align-items: center; gap: 8px; }
+.imp-label select, .imp-pick { height: var(--field); border: 1px solid var(--control); border-radius: 4px; background: var(--surface); color: var(--text); padding: 0 8px; }
+#import-dialog .dlg-actions .grow, #switch-dialog .dlg-actions .grow { flex: 1; }
+#switch-dialog .found { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+#switch-dialog h2:not(#switch-title) { font-size: 13px; margin: 8px 0; }
+.saved-item { display: flex; align-items: center; gap: 8px; }
+.saved-item .found-text { flex: 1; min-width: 0; }
+
+.ftool { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+.insp-foot .btn + .btn { margin-top: 8px; }
+
+details.more { position: relative; }
+details.more > summary { list-style: none; cursor: pointer; }
+details.more > summary::-webkit-details-marker { display: none; }
+.more-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 15; min-width: 240px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow); display: grid; gap: 2px; }
+.more-menu button { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.more-menu button:hover:not(:disabled) { background: var(--hover); }
+.more-menu button:disabled { color: var(--muted); cursor: default; }
+.more-menu button.danger:not(:disabled) { color: var(--danger, #c0392b); }
+
+.b-orhead { margin-top: 4px; padding: 4px 8px; border: 1px dashed var(--border); border-bottom: 0; border-radius: 6px 6px 0 0; }
+.b-cond.b-in-or { margin-left: 0; padding-left: 8px; padding-right: 8px; border-left: 1px dashed var(--border); border-right: 1px dashed var(--border); }
+
+tr.live-changed > th:first-of-type, tr.live-changed > td:first-child { box-shadow: inset 3px 0 0 var(--changed); }
+tr.live-added > th:first-of-type, tr.live-added > td:first-child { box-shadow: inset 3px 0 0 var(--ok, #2e9e5b); }
+.live-banner { border-color: var(--changed); }

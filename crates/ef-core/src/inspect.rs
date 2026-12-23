@@ -45,6 +45,26 @@ fn children(value: &Value) -> Option<Children<'_>> {
     }
 }
 
+/// The keys of every map and array in `fields`, at any depth: what "Expand all" opens.
+/// Firestore nests at most 20 levels [P], so the loop is bounded by that and stops sooner once
+/// a pass finds nothing new.
+#[must_use]
+pub fn container_keys(fields: &Fields) -> BTreeSet<String> {
+    let mut open = BTreeSet::new();
+    for _level in 0..20 {
+        let found: BTreeSet<String> = rows(fields, &open)
+            .into_iter()
+            .filter(|row| row.expandable)
+            .map(|row| row.key)
+            .collect();
+        if found.len() == open.len() {
+            break;
+        }
+        open = found;
+    }
+    open
+}
+
 /// The rows to show for `fields`, descending into the rows whose keys are in `expanded`.
 #[must_use]
 pub fn rows(fields: &Fields, expanded: &BTreeSet<String>) -> Vec<FieldRow> {

@@ -8,7 +8,10 @@
 pub mod discover;
 mod document;
 mod google;
+mod import;
 pub mod secrets;
+mod tree;
+mod watch;
 mod workspace;
 
 use ef_api::{
@@ -91,6 +94,8 @@ const MAX_RECENT: usize = 8;
 struct Live {
     client: Client,
     connection: Connection,
+    /// The query being watched for live updates, if one is.
+    watch: Option<watch::Watch>,
 }
 
 struct State {
@@ -116,7 +121,9 @@ impl core::fmt::Debug for Service {
 }
 
 /// A saved setting as a value; a missing or unreadable one is the default.
-fn parse_or_default<T: serde::de::DeserializeOwned + Default>(saved: Option<String>) -> T {
+pub(crate) fn parse_or_default<T: serde::de::DeserializeOwned + Default>(
+    saved: Option<String>,
+) -> T {
     saved
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
@@ -278,6 +285,13 @@ impl Service {
             Request::GetDocuments { paths } => self.get_documents(&paths).await,
             Request::BulkWrite { items } => self.bulk_write(items).await,
             request @ (Request::ListIndexes
+            | Request::ScanProjects { .. }
+            | Request::ListTree { .. }
+            | Request::Watch { .. }
+            | Request::PollWatch
+            | Request::Unwatch
+            | Request::ImportConnections { .. }
+            | Request::RemoveConnection { .. }
             | Request::ListQueries
             | Request::SaveQuery { .. }
             | Request::DeleteQuery { .. }
@@ -294,7 +308,7 @@ impl Service {
     }
 
     async fn status(&self) -> Response {
-        let (connection, prefs, recent, keys) = {
+        let (connection, prefs, recent, keys, saved) = {
             let state = self.state.lock().await;
             let read = |key: &str| state.store.setting(key);
             let (prefs, recent, keys) =
@@ -309,7 +323,8 @@ impl Service {
                     }
                 };
             let connection = state.live.as_ref().map(|live| live.connection.clone());
-            (connection, prefs, recent, keys)
+            let saved = Self::saved_connections(&state.store);
+            (connection, prefs, recent, keys, saved)
         };
         let emulators = discover::emulators(&self.env).await;
         Response::Status(Status {
@@ -318,6 +333,7 @@ impl Service {
             emulators,
             accounts: self.accounts(&keys),
             recent,
+            saved,
         })
     }
 
@@ -383,7 +399,11 @@ impl Service {
                 environment: Environment::Emulator,
             };
             Self::remember(&state.store, entry);
-            state.live = Some(Live { client, connection });
+            state.live = Some(Live {
+                client,
+                connection,
+                watch: None,
+            });
         }
         self.status().await
     }

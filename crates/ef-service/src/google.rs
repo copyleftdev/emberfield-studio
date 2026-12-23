@@ -94,7 +94,7 @@ impl Service {
 
     /// Answer with an error, and forget the handle if the credential behind it stopped working:
     /// the next request reads the credential again, so a fresh `gcloud` login is picked up.
-    async fn google_error(&self, account: &str, error: &ef_gcp::Error) -> Response {
+    pub(crate) async fn google_error(&self, account: &str, error: &ef_gcp::Error) -> Response {
         let stale = matches!(
             error,
             ef_gcp::Error::Status {
@@ -202,8 +202,20 @@ impl Service {
                 database: connection.database.clone(),
                 environment,
             };
+            let connected = ef_api::SavedConnection {
+                account: entry.account.clone().unwrap_or_default(),
+                project: entry.project.clone(),
+                project_name: String::new(),
+                database: entry.database.clone(),
+                environment: Some(environment),
+            };
+            Self::label_saved(&state.store, &connected);
             Self::remember(&state.store, entry);
-            state.live = Some(Live { client, connection });
+            state.live = Some(Live {
+                client,
+                connection,
+                watch: None,
+            });
         }
         self.status().await
     }
@@ -333,7 +345,7 @@ fn is_project_id(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | ':' | '_'))
 }
 
-fn database_info(database: ef_gcp::Database) -> DatabaseInfo {
+pub(crate) fn database_info(database: ef_gcp::Database) -> DatabaseInfo {
     let (native, mode) = match database.mode {
         DatabaseMode::Native => (true, "Native mode".to_owned()),
         DatabaseMode::DatastoreMode => (false, "Datastore mode".to_owned()),

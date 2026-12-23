@@ -26,6 +26,7 @@ pub(crate) fn Onboarding() -> impl IntoView {
                     "Pick a database. Every connection opens read-only."
                 </p>
                 <ConnectError />
+                <crate::import::SavedList />
                 <RecentList />
                 <GoogleCloud />
                 <Emulators />
@@ -73,18 +74,33 @@ fn account_words(account: &Account) -> String {
 }
 
 #[component]
-fn RecentList() -> impl IntoView {
+pub(crate) fn RecentList(#[prop(optional)] switching: bool) -> impl IntoView {
     let app = expect_context::<App>();
+    // A recent database that is also kept under "Your databases" is shown there only.
     let recent = move || {
-        app.status
-            .with(|s| s.as_ref().map(|s| s.recent.clone()).unwrap_or_default())
+        app.status.with(|s| {
+            let Some(status) = s else { return Vec::new() };
+            let kept = |entry: &Recent| {
+                status.saved.iter().any(|saved| {
+                    entry.account.as_deref() == Some(saved.account.as_str())
+                        && entry.project == saved.project
+                        && entry.database == saved.database
+                })
+            };
+            status
+                .recent
+                .iter()
+                .filter(|entry| !kept(entry))
+                .cloned()
+                .collect()
+        })
     };
     view! {
         <Show when=move || !recent().is_empty()>
             <section aria-labelledby="recent-title">
                 <h2 id="recent-title">"Recent"</h2>
                 <ul class="found">
-                    {move || recent().into_iter().map(|entry| view! { <RecentItem entry /> })
+                    {move || recent().into_iter().map(|entry| view! { <RecentItem entry switching /> })
                         .collect_view()}
                 </ul>
             </section>
@@ -93,7 +109,7 @@ fn RecentList() -> impl IntoView {
 }
 
 #[component]
-fn RecentItem(entry: Recent) -> impl IntoView {
+fn RecentItem(entry: Recent, switching: bool) -> impl IntoView {
     let app = expect_context::<App>();
     let through = entry.host.clone().unwrap_or_else(|| {
         let id = entry.account.clone().unwrap_or_default();
@@ -122,8 +138,12 @@ fn RecentItem(entry: Recent) -> impl IntoView {
                 </div>
                 <div class="found-meta">"Through " <span class="mono">{through}</span></div>
             </div>
-            <button class="btn" on:click=move |_| app.send(request.clone())
-                disabled=move || app.connecting.get()>
+            <button class="btn" disabled=move || app.connecting.get()
+                on:click=move |_| if switching {
+                    app.switch_to(request.clone());
+                } else {
+                    app.send(request.clone());
+                }>
                 "Connect"
             </button>
         </li>
@@ -137,7 +157,10 @@ fn GoogleCloud() -> impl IntoView {
         app.status
             .with(|s| s.as_ref().map(|s| s.accounts.clone()).unwrap_or_default())
     };
+    let import = crate::import::Import::new();
+    provide_context(import);
     view! {
+        <crate::import::ImportDialog import />
         <section aria-labelledby="cloud-title">
             <h2 id="cloud-title">"Google Cloud"</h2>
             <div class="found">
@@ -253,12 +276,17 @@ fn AccountPicker(account: Account) -> impl IntoView {
     let list_id = format!("projects-{}", account.id);
     let input_id = format!("project-{}", account.id);
     let added = account.source == AccountSource::Key;
+    let import = expect_context::<crate::import::Import>();
     view! {
         <div class="found-item account">
             <div class="found-title">
                 {icon(Icon::Database)}
                 <span>{account_words(&account)}</span>
                 <span class="grow"></span>
+                <button class="btn small import-open"
+                    on:click=move |_| import.open(id.get_value())>
+                    {icon(Icon::Layers)} "Import projects…"
+                </button>
                 <Show when=move || added>
                     <button class="btn quiet small"
                         on:click=move |_| app.send(Request::RemoveAccount { account: id.get_value() })>

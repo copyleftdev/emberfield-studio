@@ -55,6 +55,22 @@ pub(crate) fn Inspector() -> impl IntoView {
                     } else {
                         "This connection is read-only. The editor opens the document for viewing."
                     }}</p>
+                    <Show when=move || app.region.get() == crate::model::Region::Query>
+                        <button id="open-in-explorer" class="btn"
+                            disabled=move || doc.with(|d| d.as_ref().is_none_or(|d| d.path.is_empty()))
+                            title="Open this document's collection in the Explorer"
+                            on:click=move |_| {
+                                let parent = doc.with_untracked(|d| {
+                                    d.as_ref().and_then(|d| d.path.rsplit_once('/').map(|(parent, _)| parent.to_owned()))
+                                });
+                                if let Some(collection) = parent {
+                                    app.open_collection(collection);
+                                    app.region.set(crate::model::Region::Explorer);
+                                }
+                            }>
+                            {icon(Icon::Tree)} "Open in Explorer"
+                        </button>
+                    </Show>
                     <button id="open-editor" class="btn"
                         disabled=move || doc.with(|d| d.as_ref().is_none_or(|d| d.path.is_empty()))
                         on:click=move |_| {

@@ -51,6 +51,8 @@ pub(crate) enum Icon {
     PanelRight,
     /// Lucide `menu`.
     Menu,
+    /// Lucide `ellipsis`.
+    Ellipsis,
     /// Lucide `layers`.
     Layers,
     /// Lucide `code-xml`.
@@ -160,6 +162,9 @@ impl Icon {
             Self::Plus => r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#,
             Self::PanelRight => {
                 r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>"#
+            }
+            Self::Ellipsis => {
+                r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#
             }
             Self::Menu => {
                 r#"<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>"#

@@ -323,8 +323,15 @@ fn row(
     };
     let ticked = checked.clone();
     let label = format!("Select {}", doc.id);
+    let mark = {
+        let path = path.clone();
+        move || app.live.marks.with(|marks| marks.get(&path).copied())
+    };
+    let (added, changed) = (mark.clone(), mark);
     view! {
         <tr id=row_id(index) aria-rowindex=index + 2 class:active=active
+            class:live-added=move || added() == Some(crate::live::Mark::Added)
+            class:live-changed=move || changed() == Some(crate::live::Mark::Changed)
             aria-selected=move || if checked() { "true" } else { "false" }
             on:click=move |_| app.selected.set(Some(index))>
             <Show when=move || explorer>

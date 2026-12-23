@@ -1,0 +1,17 @@
+[package]
+name = "ef-fake"
+description = "A stand-in for Google's gRPC services on loopback, for tests and the development shell. Never part of the app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["http2"] }
+gcloud-sdk = { workspace = true }
+http-body-util = { workspace = true }
+prost = { workspace = true }
+
+[lints]
+workspace = true
