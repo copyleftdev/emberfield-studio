@@ -1,5 +1,6 @@
 # Linux runs the whole of `make check` against a Firestore emulator on every push to main.
-# Windows and macOS build the desktop app and run the tests that need nothing running; they
+# All three systems build the desktop app and its installers (unsigned, kept 14 days as run
+# artifacts); Windows and macOS also run the tests that need nothing running. These
 # start only by hand (Actions, "ci", "Run workflow") or on a version tag, because macOS minutes
 # on a private repository are billed at ten times the Linux rate.
 name: ci
@@ -56,27 +57,53 @@ jobs:
         run: make check
 
   build:
-    name: build (${{ matrix.os }})
+    name: build and installers (${{ matrix.os }})
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
+    env:
+      TAURI_CLI_VERSION: "2.10.1"
+      # The AppImage tools are AppImages themselves; the runner has no FUSE to mount them.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
       - uses: actions/checkout@v4
+      - name: System libraries for the desktop shell (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libdbus-1-dev pkg-config patchelf file xdg-utils
       - name: Rust toolchain (from rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
-          tool: trunk@${{ env.TRUNK_VERSION }}
+          tool: trunk@${{ env.TRUNK_VERSION }},tauri-cli@${{ env.TAURI_CLI_VERSION }}
       - name: Interface bundle
         working-directory: crates/ef-ui
         shell: bash
-        run: CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target/ui" trunk build
-      - name: Desktop app
-        run: cargo build -p ef-desktop
+        run: CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target/ui" trunk build --release
+      # Linux runs every test in the check job.
       - name: Tests that need nothing running
+        if: runner.os != 'Linux'
         run: cargo test --workspace --exclude ef-ui
+      - name: Installers (unsigned)
+        working-directory: crates/ef-desktop
+        run: cargo tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emberfield-${{ runner.os }}-unsigned
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            target/release/bundle/**/*.msi
+            target/release/bundle/**/*.exe
+            target/release/bundle/**/*.dmg
+            target/release/bundle/**/*.deb
+            target/release/bundle/**/*.rpm
+            target/release/bundle/**/*.AppImage
