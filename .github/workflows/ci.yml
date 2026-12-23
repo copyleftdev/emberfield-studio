@@ -40,6 +40,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: trunk@${{ env.TRUNK_VERSION }}
+      # The emulator needs Java 25 or later.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
       - name: Firestore emulator
         run: |
           npm install --global --no-audit --no-fund firebase-tools

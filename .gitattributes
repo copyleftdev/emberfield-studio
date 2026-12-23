@@ -1,0 +1,6 @@
+# One line ending everywhere: files are compared byte for byte in tests (docs/sample-data.md).
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.woff2 binary
