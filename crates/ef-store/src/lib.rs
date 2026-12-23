@@ -174,6 +174,8 @@ mod tests {
             store.setting("prefs").unwrap().as_deref(),
             Some("{\"theme\":\"light\"}")
         );
+        // Windows will not delete a file that is still open.
+        drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
