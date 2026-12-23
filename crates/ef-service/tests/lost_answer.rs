@@ -27,6 +27,9 @@ const PASS: u8 = 0;
 const LOSE_ANSWER: u8 = 1;
 /// Lose the commit itself.
 const LOSE_REQUEST: u8 = 2;
+/// Pass the commit on, then answer with a stream that ends with no status: what a connection
+/// that breaks mid-call looks like to the client.
+const CUT_ANSWER: u8 = 3;
 
 #[derive(Clone)]
 struct Proxy {
@@ -65,6 +68,12 @@ async fn forward(State(proxy): State<Proxy>, request: HttpRequest) -> HttpRespon
     let reply = upstream.send().await.unwrap();
     if commit && mode == LOSE_ANSWER {
         return unavailable();
+    }
+    if commit && mode == CUT_ANSWER {
+        return HttpResponse::builder()
+            .header("content-type", "application/grpc")
+            .body(Body::empty())
+            .unwrap();
     }
     // An error comes back with its status in the headers; an answer needs it after the body.
     let failed = reply.headers().get("grpc-status").cloned();
@@ -228,4 +237,52 @@ async fn a_lost_answer_is_never_reported_as_a_failure_or_a_success_it_cannot_kno
     let gone = service.handle(delete(moved.update_time.unwrap())).await;
     assert_eq!(gone, Response::Deleted { found_gone: true });
     assert_eq!(read(&service).await, None);
+}
+
+#[tokio::test]
+async fn an_answer_cut_short_is_an_unknown_outcome_and_the_write_went_through() {
+    let Ok(host) = std::env::var("EF_EMULATOR_HOST") else {
+        eprintln!("skipped: EF_EMULATOR_HOST is not set");
+        return;
+    };
+    put(&host, "cut", 1).await;
+    let (through, mode) = proxy(host.clone()).await;
+    let service = Service::new(
+        Store::in_memory().unwrap(),
+        Env {
+            emulator_host: Some(through.clone()),
+            temp_dir: std::env::temp_dir(),
+            ..Env::default()
+        },
+    );
+    let connect = Request::ConnectEmulator {
+        host: through,
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+    };
+    assert!(matches!(service.handle(connect).await, Response::Status(_)));
+    let get = || Request::GetDocument {
+        path: "scratch/cut".into(),
+    };
+    let Response::Document(Some(before)) = service.handle(get()).await else {
+        panic!()
+    };
+    let write = Request::WriteDocument {
+        path: "scratch/cut".into(),
+        writes: vec![ef_api::FieldWrite {
+            path: vec!["n".into()],
+            value: Some(serde_json::json!({"integerValue": "2"})),
+        }],
+        base_update_time: before.update_time.clone().unwrap(),
+    };
+    mode.store(CUT_ANSWER, Ordering::SeqCst);
+    let (unknown, message) = kind(&service.handle(write).await);
+    assert_eq!(unknown, ErrorKind::OutcomeUnknown, "{message}");
+    let Response::Document(Some(after)) = service.handle(get()).await else {
+        panic!()
+    };
+    assert_eq!(
+        after.fields.get("n"),
+        Some(&serde_json::json!({"integerValue": "2"}))
+    );
 }

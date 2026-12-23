@@ -103,6 +103,48 @@ pub(crate) fn SaveDialog() -> impl IntoView {
     }
 }
 
+/// The query deleted last on the page, kept so that it can be put back: its name and text.
+type Removed = RwSignal<Option<(String, String)>>;
+
+fn forget(app: App, removed: Removed, name: String, sql: String) {
+    leptos::task::spawn_local(async move {
+        let request = Request::DeleteQuery { name: name.clone() };
+        let outcome = app.saved_request(request).await;
+        if outcome.is_ok() {
+            removed.set(Some((name, sql)));
+        }
+        app.saved_problem.set(outcome.err());
+    });
+}
+
+/// What was just deleted, and a way back.
+#[component]
+fn Undo(removed: Removed) -> impl IntoView {
+    let app = expect_context::<App>();
+    let put_back = move |_| {
+        let Some((name, sql)) = removed.get_untracked() else {
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            let outcome = app.saved_request(Request::SaveQuery { name, sql }).await;
+            if outcome.is_ok() {
+                removed.set(None);
+            }
+            app.saved_problem.set(outcome.err());
+        });
+    };
+    view! {
+        {move || removed.get().map(|(name, _)| view! {
+            <div class="banner" id="saved-undo" role="status">
+                {icon(Icon::Trash)}
+                <span class="grow">"Deleted the saved query " <b>{name}</b> "."</span>
+                <button class="btn small" on:click=put_back>"Put it back"</button>
+                <button class="btn quiet small" on:click=move |_| removed.set(None)>"Dismiss"</button>
+            </div>
+        })}
+    }
+}
+
 /// The Saved queries page.
 #[component]
 pub(crate) fn Saved() -> impl IntoView {
@@ -115,12 +157,8 @@ pub(crate) fn Saved() -> impl IntoView {
             app.run_query();
         }
     };
-    let delete = move |name: String| {
-        leptos::task::spawn_local(async move {
-            app.saved_problem
-                .set(app.saved_request(Request::DeleteQuery { name }).await.err());
-        });
-    };
+    let removed = RwSignal::new(None::<(String, String)>);
+    let delete = move |name: String, sql: String| forget(app, removed, name, sql);
     view! {
         <div class="settings wide">
             <h1>"Saved queries"</h1>
@@ -138,9 +176,11 @@ pub(crate) fn Saved() -> impl IntoView {
                     </span>
                 </div>
             </Show>
+            <Undo removed />
             <div id="saved-list">
                 {move || app.saved.get().into_iter().map(|query| {
                     let (sql_open, sql_run, name) = (query.sql.clone(), query.sql.clone(), query.name.clone());
+                    let sql_kept = query.sql.clone();
                     let label = format!("Delete the saved query {}", query.name);
                     view! {
                         <section class="saved-row">
@@ -151,7 +191,7 @@ pub(crate) fn Saved() -> impl IntoView {
                                     {icon(Icon::Play)} "Run"
                                 </button>
                                 <button class="iconbtn" aria-label=label title="Delete"
-                                    on:click=move |_| delete(name.clone())>{icon(Icon::Trash)}</button>
+                                    on:click=move |_| delete(name.clone(), sql_kept.clone())>{icon(Icon::Trash)}</button>
                             </div>
                             <pre class="mono saved-sql">{query.sql}</pre>
                         </section>

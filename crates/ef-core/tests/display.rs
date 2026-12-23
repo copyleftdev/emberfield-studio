@@ -138,3 +138,61 @@ fn inspector_rows_flatten_only_what_is_expanded() {
     let keys: BTreeSet<&String> = two.iter().map(|r| &r.key).collect();
     assert_eq!(keys.len(), two.len(), "keys are unique");
 }
+
+#[test]
+fn invisible_and_reordering_characters_get_a_stand_in_and_long_text_is_cut() {
+    use ef_core::display::{reference_elsewhere, reference_parts, shown};
+    assert_eq!(shown("plain text", 100), "plain text");
+    assert_eq!(shown("  two\tin  ", 100), "␣␣two␉in␣␣");
+    assert_eq!(shown("a\nb\u{7f}", 100), "a␊b␡");
+    // A right-to-left override would reverse what follows it; here it is spelled out.
+    assert_eq!(shown("ab\u{202e}cd", 100), "ab⟦U+202E⟧cd");
+    assert_eq!(shown("\u{feff}x\u{200b}", 100), "⟦U+FEFF⟧x⟦U+200B⟧");
+    // Joiners and direction marks are part of ordinary text.
+    assert_eq!(
+        shown("👨\u{200d}👩 \u{200f}אב", 100),
+        "👨\u{200d}👩 \u{200f}אב"
+    );
+    assert_eq!(shown("\u{a0}x", 100), "⟦U+00A0⟧x");
+    assert_eq!(shown(&"é".repeat(5_000), 3), "ééé… (5000 characters)");
+    assert_eq!(shown("abc", 3), "abc");
+    let long = Value::String("x".repeat(1 << 20));
+    assert!(value_text(&long).chars().count() < 2_100);
+
+    let name = "projects/p/databases/d/documents/a/b";
+    let parts = reference_parts(name).unwrap();
+    assert_eq!(
+        (parts.project, parts.database, parts.path),
+        ("p", "d", "a/b")
+    );
+    assert_eq!(reference_elsewhere(name, "p", "d"), None);
+    assert_eq!(
+        reference_elsewhere(name, "p", "(default)").as_deref(),
+        Some("database d")
+    );
+    assert_eq!(
+        reference_elsewhere(name, "q", "d").as_deref(),
+        Some("project p, database d")
+    );
+    assert!(reference_elsewhere("a/b", "p", "d").is_some());
+}
+
+#[test]
+fn a_reference_elsewhere_says_where_and_one_here_does_not() {
+    use ef_core::display::{Home, value_text_from};
+    let home = Some(Home {
+        project: "p",
+        database: "(default)",
+    });
+    let here = Value::Reference("projects/p/databases/(default)/documents/a/b".to_owned());
+    let other_db = Value::Reference("projects/p/databases/archive/documents/a/b".to_owned());
+    let other_project = Value::Reference("projects/q/databases/archive/documents/a/b".to_owned());
+    assert_eq!(value_text_from(&here, home), "a/b");
+    assert_eq!(value_text_from(&other_db, home), "a/b (database archive)");
+    assert_eq!(
+        value_text_from(&other_project, home),
+        "a/b (project q, database archive)"
+    );
+    // With no home there is nothing to be elsewhere from.
+    assert_eq!(value_text_from(&other_db, None), "a/b");
+}

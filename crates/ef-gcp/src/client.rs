@@ -3,6 +3,7 @@
 use crate::auth::TokenSource;
 use crate::convert::fields_from_proto;
 use crate::{ConvertError, Error};
+use core::time::Duration;
 use ef_value::{Fields, Timestamp};
 use gcloud_sdk::google::firestore::v1 as pb;
 use pb::firestore_client::FirestoreClient;
@@ -79,11 +80,60 @@ pub struct QueryPage {
 
 /// How a connection proves who it is.
 #[derive(Debug, Clone)]
-enum Auth {
+pub(crate) enum Auth {
     /// The emulator's administrator token.
     Emulator,
     /// A Google credential: a person's or a service account's.
     Google(Arc<TokenSource>),
+}
+
+/// A document named by a listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// Its full resource name.
+    pub name: String,
+    /// When it last changed; `None` for a missing document that only has documents below it.
+    pub update_time: Option<Timestamp>,
+    /// Its fields, when the listing asked for them; empty otherwise.
+    pub fields: Fields,
+}
+
+/// One page of [`Client::list_names`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamePage {
+    /// The documents, in name order.
+    pub documents: Vec<Listed>,
+    /// The token for the next page, if there is one.
+    pub next_page_token: Option<String>,
+}
+
+/// How long a call may take before it is given up on. Without one, a server that keeps the
+/// connection open and never answers holds a write open for good.
+///
+/// The defaults are Google's own [P]: the timeouts its client libraries are generated with, in
+/// `google/firestore/v1/firestore_grpc_service_config.json` of googleapis. 60 s for `Commit`,
+/// `BatchWrite`, `GetDocument`, `ListDocuments` and `ListCollectionIds`; 300 s for `RunQuery`,
+/// `RunAggregationQuery` and `BatchGetDocuments`. `Listen` is a stream that stays open, with
+/// 86,400 s there, and gets none here.
+///
+/// Google's configuration also retries; this client does not. A write that got no answer is
+/// reported as an unknown outcome and the person decides, because a second attempt would meet
+/// the first one's result as a conflict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Deadlines {
+    /// For a write, a read of one document, and a listing.
+    pub call: Duration,
+    /// For a query, an aggregation, and a read of many documents.
+    pub query: Duration,
+}
+
+impl Default for Deadlines {
+    fn default() -> Self {
+        Self {
+            call: Duration::from_secs(60),
+            query: Duration::from_secs(300),
+        }
+    }
 }
 
 /// A connection to one database.
@@ -91,7 +141,8 @@ enum Auth {
 pub struct Client {
     pub(crate) grpc: FirestoreClient<Channel>,
     pub(crate) target: Target,
-    auth: Auth,
+    pub(crate) auth: Auth,
+    pub(crate) deadlines: Deadlines,
 }
 
 pub(crate) fn header(value: &str) -> Result<MetadataValue<Ascii>, Error> {
@@ -133,6 +184,7 @@ impl Client {
             grpc: FirestoreClient::new(channel),
             target,
             auth: Auth::Emulator,
+            deadlines: Deadlines::default(),
         })
     }
 
@@ -152,12 +204,35 @@ impl Client {
             grpc: FirestoreClient::new(channel),
             target,
             auth: Auth::Google(tokens),
+            deadlines: Deadlines::default(),
         })
     }
 
-    /// Wrap a message with the headers every call carries: who is asking, and which database the
-    /// call is for (Google routes on it; a named database is not found without it).
+    /// The same connection with other deadlines. For a test, which cannot wait a minute.
+    #[must_use]
+    pub const fn with_deadlines(mut self, deadlines: Deadlines) -> Self {
+        self.deadlines = deadlines;
+        self
+    }
+
+    /// [`Client::headed`] with the deadline of a write, a single read or a listing.
     pub(crate) async fn request<T>(&self, message: T) -> Result<tonic::Request<T>, Error> {
+        let mut request = self.headed(message).await?;
+        request.set_timeout(self.deadlines.call);
+        Ok(request)
+    }
+
+    /// [`Client::headed`] with the deadline of a query or a read of many documents.
+    pub(crate) async fn query_request<T>(&self, message: T) -> Result<tonic::Request<T>, Error> {
+        let mut request = self.headed(message).await?;
+        request.set_timeout(self.deadlines.query);
+        Ok(request)
+    }
+
+    /// Wrap a message with the headers every call carries: who is asking, and which database the
+    /// call is for (Google routes on it; a named database is not found without it). No deadline:
+    /// that is for the caller to choose, and a stream that stays open has none.
+    pub(crate) async fn headed<T>(&self, message: T) -> Result<tonic::Request<T>, Error> {
         let mut request = tonic::Request::new(message);
         let metadata = request.metadata_mut();
         let routing = format!(
@@ -212,6 +287,76 @@ impl Client {
         })
     }
 
+    /// One page of the documents of the collection at `collection`, names and update times
+    /// only, in name order. Unlike a query this also returns each missing document: one never
+    /// written, or deleted, that still has documents below it. Those come with no update time.
+    /// Each document returned is billed as a read.
+    ///
+    /// # Errors
+    /// The server refused.
+    pub async fn list_names(
+        &mut self,
+        collection: &str,
+        page_size: i32,
+        page_token: Option<String>,
+    ) -> Result<NamePage, Error> {
+        self.listing(collection, page_size, page_token, false).await
+    }
+
+    /// [`Client::list_names`] with each document's fields. A document costs one read either
+    /// way; this is for a caller that must know what the documents hold.
+    ///
+    /// # Errors
+    /// The server refused, or a value could not be converted.
+    pub async fn list_whole(
+        &mut self,
+        collection: &str,
+        page_size: i32,
+        page_token: Option<String>,
+    ) -> Result<NamePage, Error> {
+        self.listing(collection, page_size, page_token, true).await
+    }
+
+    async fn listing(
+        &mut self,
+        collection: &str,
+        page_size: i32,
+        page_token: Option<String>,
+        whole: bool,
+    ) -> Result<NamePage, Error> {
+        let trimmed = collection.trim_matches('/');
+        let (parent, id) = match trimmed.rsplit_once('/') {
+            Some((document, id)) => (self.target.resource(document), id),
+            None => (self.target.documents_root(), trimmed),
+        };
+        let request = pb::ListDocumentsRequest {
+            parent,
+            collection_id: id.to_owned(),
+            page_size,
+            page_token: page_token.unwrap_or_default(),
+            // A mask with no paths: no field is sent back.
+            mask: (!whole).then(|| pb::DocumentMask {
+                field_paths: Vec::new(),
+            }),
+            show_missing: true,
+            ..Default::default()
+        };
+        let request = self.request(request).await?;
+        let reply = self.grpc.list_documents(request).await?.into_inner();
+        let mut documents = Vec::new();
+        for document in reply.documents {
+            documents.push(Listed {
+                name: document.name,
+                update_time: document.update_time.map(timestamp).transpose()?,
+                fields: fields_from_proto(document.fields)?,
+            });
+        }
+        Ok(NamePage {
+            documents,
+            next_page_token: Some(reply.next_page_token).filter(|token| !token.is_empty()),
+        })
+    }
+
     /// The first `limit` documents of the collection at `collection` (`orders`, or
     /// `orders/ord_1/items`), in document-name order.
     ///
@@ -236,7 +381,7 @@ impl Client {
             query_type: Some(pb::run_query_request::QueryType::StructuredQuery(query)),
             ..Default::default()
         };
-        let request = self.request(request).await?;
+        let request = self.query_request(request).await?;
         let mut stream = self.grpc.run_query(request).await?.into_inner();
         let mut page = QueryPage {
             documents: Vec::new(),

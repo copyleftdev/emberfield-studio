@@ -123,7 +123,7 @@ pub(crate) fn DeleteDialog(opened: RwSignal<u32>) -> impl IntoView {
         app.editor.with(|e| e.as_ref().and_then(pick))
     };
     let id = move || fact(|d| d.path.rsplit('/').next().map(str::to_owned)).unwrap_or_default();
-    let matches = move || typed.with(|t| !t.is_empty() && *t == id());
+    let matches = move || !app.must_type() || typed.with(|t| !t.is_empty() && *t == id());
     let wrong = move || typed.with(|t| !t.is_empty() && *t != id());
     let close = move || {
         app.editor_error.set(None);
@@ -151,13 +151,15 @@ pub(crate) fn DeleteDialog(opened: RwSignal<u32>) -> impl IntoView {
                     <b class="mono">{move || fact(|d| d.update_time.clone())}</b>
                     ". It cannot be undone from here."
                 </p>
-                <div class="addf">
-                    <label>"Type the document ID to enable delete."
-                        <input id="delete-confirm" class="mono" autocomplete="off"
-                            prop:value=move || typed.get()
-                            on:input=move |ev| typed.set(event_target_value(&ev)) />
-                    </label>
-                </div>
+                <Show when=move || app.must_type()>
+                    <div class="addf">
+                        <label>"Type the document ID to enable delete."
+                            <input id="delete-confirm" class="mono" autocomplete="off"
+                                prop:value=move || typed.get()
+                                on:input=move |ev| typed.set(event_target_value(&ev)) />
+                        </label>
+                    </div>
+                </Show>
                 <Show when=wrong>
                     <p class="err-text">{icon(Icon::CircleAlert)} "Doesn’t match. Exact and case-sensitive."</p>
                 </Show>

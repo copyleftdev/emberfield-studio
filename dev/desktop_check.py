@@ -336,7 +336,7 @@ def bulk_flow(session):
     page_doc("p001", "PATCH", {"fields": {"n": {"integerValue": "1001"}}}, "?updateMask.fieldPaths=n")
     script(session, "document.querySelector('#bulk-edit').click()")
     wait_for(session, "return !!document.querySelector('#bulk-field')", "the bulk setup")
-    script(session, JS + "set('#bulk-field', '__x'); $('#bulk-dry').click();")
+    script(session, JS + "set('#bulk-field', '__x__'); $('#bulk-dry').click();")
     wait_for(session, "return document.querySelector('#bulk-dialog .err-text')?.textContent"
                       ".includes('reserved')", "the reserved name refusal")
     script(session, JS + "set('#bulk-field', 'tag'); set('#bulk-value', 'x'); $('#bulk-dry').click();")
@@ -393,9 +393,15 @@ SQL_TEXT = ("return [...document.querySelectorAll('.cm-content .cm-line')].map(l
 
 def type_sql(session, sql):
     """Replace the editor's text by typing, as a person would: select all, then type."""
+    # The editor keeps its own selection and puts it back whenever it redraws (new underlines
+    # after the last edit, say), which undoes a selection made in the page from outside. So the
+    # editor is given the select-all chord as a key event: its own keymap turns that into a
+    # selection it owns, and the typing that follows replaces it. (This driver does not pass
+    # modifier keys through "send keys", so the chord cannot be typed with the text.)
     script(session, "const c = document.querySelector('.cm-content'); c.focus();"
-                    "document.execCommand('selectAll');")
-    time.sleep(0.3)
+                    "const mac = /Mac|iPhone|iPad/.test(navigator.platform || '');"
+                    "c.dispatchEvent(new KeyboardEvent('keydown', {key: 'a', code: 'KeyA', keyCode: 65,"
+                    " ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true}));")
     where = script(session, "const a = document.activeElement; return [a?.tagName, a?.className, a?.id,"
                             " String(window.getSelection()).length, document.querySelectorAll('.cm-content').length,"
                             " [...document.querySelectorAll('dialog')].filter(d => d.open).map(d => d.id)]")

@@ -4,7 +4,7 @@
 
 use crate::bridge::call;
 use crate::icons::{Icon, icon};
-use crate::model::{App, DEFAULT_LIMIT, Doc, unexpected};
+use crate::model::{App, Doc, unexpected};
 use ef_api::{Request, Response, WatchChange, WatchState};
 use ef_core::columns::sample;
 use leptos::prelude::*;
@@ -85,7 +85,7 @@ impl Live {
         leptos::task::spawn_local(async move {
             let request = Request::Watch {
                 sql,
-                default_limit: DEFAULT_LIMIT,
+                default_limit: app.default_limit(),
             };
             let answer = call(&request).await;
             if self.run.get_untracked() != run {
@@ -145,6 +145,7 @@ impl Live {
                 }
             }
             if !marks.is_empty() || gone != 0 {
+                reorder(&loaded.sql, &mut loaded.docs);
                 loaded.columns = sample(loaded.docs.iter().map(|doc| &doc.fields));
             }
         });
@@ -182,6 +183,22 @@ fn decode(document: ef_api::Document) -> Result<Doc, String> {
 
 /// Put `doc` among the rows. A row already at this version is left alone: that is the result
 /// as it stood, not a change.
+/// Put the rows back in the query's order: the listener says what changed, not where it goes.
+/// A query that returns chosen fields may not hold the fields it is ordered by, so its rows
+/// are left as they are.
+fn reorder(sql: &str, docs: &mut [Doc]) {
+    let Ok(query) = ef_query::parse(sql) else {
+        return;
+    };
+    if !matches!(query.projection, ef_query::Projection::All) {
+        return;
+    }
+    let order = ef_query::page_order(&query);
+    docs.sort_by(|a, b| {
+        ef_query::compare_documents(&order, (&a.path, &a.fields), (&b.path, &b.fields))
+    });
+}
+
 fn upsert(docs: &mut Vec<Doc>, doc: Doc) -> Option<(String, Mark)> {
     let path = doc.path.clone();
     match docs.iter_mut().find(|row| row.path == path) {

@@ -35,7 +35,7 @@ mod print;
 mod source;
 
 pub use ef_value::{FieldPath, Value};
-pub use page::{NAME, page_order};
+pub use page::{NAME, compare_documents, page_order};
 
 /// One problem in the query text.
 #[derive(Debug, Clone, PartialEq, Eq)]

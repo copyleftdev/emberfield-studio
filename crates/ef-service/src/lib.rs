@@ -9,6 +9,7 @@ pub mod discover;
 mod document;
 mod google;
 mod import;
+mod local;
 pub mod secrets;
 mod tree;
 mod watch;
@@ -83,7 +84,7 @@ impl Env {
 /// The setting key for [`Prefs`].
 const PREFS_KEY: &str = "prefs";
 /// The setting key for the recent connections.
-const RECENT_KEY: &str = "recent";
+pub(crate) const RECENT_KEY: &str = "recent";
 /// The setting key for the list of added service accounts (email and project). The keys themselves
 /// are in the secret store.
 const ACCOUNTS_KEY: &str = "accounts";
@@ -136,12 +137,39 @@ fn api_error(kind: ErrorKind, message: impl Into<String>) -> ApiError {
     }
 }
 
-fn store_error(error: &ef_store::StoreError) -> Response {
+pub(crate) fn store_error(error: &ef_store::StoreError) -> Response {
     Response::error(ErrorKind::Other, error.to_string())
 }
 
 fn gcp_error(error: &ef_gcp::Error) -> Response {
     Response::Error(gcp_api_error(error))
+}
+
+/// The first call to an address given as an emulator failed. A failure with no kind of its own
+/// (a protocol error, a status with no text) means the address answered but not as a Firestore
+/// emulator would for this project and database: say that, with the detail if there is one.
+fn not_an_emulator(error: &ef_gcp::Error) -> Response {
+    let mut api = gcp_api_error(error);
+    if api.kind == ErrorKind::Other {
+        // A status with no kind prints as `Other: <text>`; the text may be empty.
+        let text = api.message.trim();
+        let detail = text
+            .strip_prefix("Other:")
+            .unwrap_or(text)
+            .trim()
+            .to_owned();
+        api.message = if detail.is_empty() {
+            "The address answered, but not as a Firestore emulator does for this project and \
+             database. Check the project ID, the database ID and the port."
+                .to_owned()
+        } else {
+            format!(
+                "The address answered, but not as a Firestore emulator does for this project \
+                 and database ({detail}). Check the project ID, the database ID and the port."
+            )
+        };
+    }
+    Response::Error(api)
 }
 
 fn gcp_api_error(error: &ef_gcp::Error) -> ApiError {
@@ -158,7 +186,10 @@ fn gcp_api_error(error: &ef_gcp::Error) -> ApiError {
                 ErrorKind::IndexRequired
             }
             Failure::InvalidArgument | Failure::FailedPrecondition => ErrorKind::Invalid,
-            Failure::Unavailable | Failure::DeadlineExceeded => ErrorKind::Unreachable,
+            // This client cancels nothing itself: a cancelled call is one its deadline ended.
+            Failure::Unavailable | Failure::DeadlineExceeded | Failure::Cancelled => {
+                ErrorKind::Unreachable
+            }
             _ => ErrorKind::Other,
         },
     };
@@ -287,6 +318,7 @@ impl Service {
             request @ (Request::ListIndexes
             | Request::ScanProjects { .. }
             | Request::ListTree { .. }
+            | Request::ListMissing { .. }
             | Request::Watch { .. }
             | Request::PollWatch
             | Request::Unwatch
@@ -304,6 +336,8 @@ impl Service {
                 after,
             } => self.run_query(sql, default_limit, after).await,
             Request::SetPrefs { prefs } => self.set_prefs(prefs).await,
+            Request::LocalData => self.local_data().await,
+            Request::ClearLocal { what } => self.clear_local(what).await,
         }
     }
 
@@ -353,6 +387,9 @@ impl Service {
     }
 
     async fn set_prefs(&self, prefs: Prefs) -> Response {
+        if !ef_api::LIMIT_CHOICES.contains(&prefs.default_limit) {
+            return Response::error(ErrorKind::Invalid, "That is not one of the limits offered.");
+        }
         let text = serde_json::to_string(&prefs).unwrap_or_default();
         match self.state.lock().await.store.set_setting(PREFS_KEY, &text) {
             Ok(()) => Response::Done,
@@ -377,7 +414,7 @@ impl Service {
         };
         // Prove the endpoint speaks Firestore before calling it connected.
         if let Err(error) = client.list_collection_ids(None, None).await {
-            return gcp_error(&error);
+            return not_an_emulator(&error);
         }
         let connection = Connection {
             project: target.project,

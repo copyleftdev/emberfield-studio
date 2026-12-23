@@ -39,7 +39,9 @@ fn place(fields: &mut Fields, keys: &[String], value: Value) {
 }
 
 /// The generated type holds a hash map; it is built and sent, never iterated here.
-fn proto_fields<C: FromIterator<(String, pb::Value)>>(fields: &Fields) -> Result<C, Error> {
+pub(crate) fn proto_fields<C: FromIterator<(String, pb::Value)>>(
+    fields: &Fields,
+) -> Result<C, Error> {
     fields
         .iter()
         .map(|(name, value)| Ok((name.clone(), to_proto(value)?)))

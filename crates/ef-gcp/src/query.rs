@@ -347,7 +347,7 @@ impl Client {
             )),
             ..Default::default()
         };
-        let request = self.request(request).await?;
+        let request = self.query_request(request).await?;
         let mut stream = self.grpc.run_query(request).await?.into_inner();
         let mut run = QueryRun {
             documents: Vec::new(),
@@ -388,7 +388,7 @@ impl Client {
             ),
             ..Default::default()
         };
-        let request = self.request(request).await?;
+        let request = self.query_request(request).await?;
         let mut stream = self.grpc.run_aggregation_query(request).await?.into_inner();
         let mut run = QueryRun {
             documents: Vec::new(),

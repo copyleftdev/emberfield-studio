@@ -25,10 +25,12 @@ mod import;
 mod indexes;
 mod inspector;
 mod live;
+mod missing;
 pub mod model;
 mod onboarding;
 mod palette;
 mod query;
+mod refs;
 mod results;
 mod runs;
 mod saved;
@@ -55,11 +57,14 @@ fn Root() -> impl IntoView {
     });
     // Whenever a connection appears, by connecting or because the shell already had one when the
     // window opened, list its collections.
-    // Switching to another database is a new connection too: the memo holds which one it is.
+    // Switching to another database is a new connection too: the memo holds which one it is,
+    // and the session number makes connecting again to the same one count as well.
     let connected = Memo::new(move |_| {
+        let session = app.session.get();
         app.status.with(|status| {
             let live = status.as_ref()?.connection.as_ref()?;
             Some((
+                session,
                 live.account.clone(),
                 live.endpoint.clone(),
                 live.project.clone(),

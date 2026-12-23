@@ -4,7 +4,8 @@
 
 use crate::icons::{Icon, icon};
 use crate::model::App;
-use ef_core::draft::{Compared, compare};
+use ef_core::display::Home;
+use ef_core::draft::{Compared, compare_from};
 use ef_value::Fields;
 use leptos::prelude::*;
 
@@ -65,9 +66,9 @@ pub(crate) struct Entry {
     pub docs: Vec<Touched>,
 }
 
-/// The lines that turn `before` into `after`.
-pub(crate) fn lines(before: &Fields, after: &Fields) -> Vec<Line> {
-    compare(before, after, before)
+/// The lines that turn `before` into `after`, for a reader in `home`.
+fn lines_from(before: &Fields, after: &Fields, home: Option<Home<'_>>) -> Vec<Line> {
+    compare_from(before, after, before, home)
         .into_iter()
         .map(|Compared { at, base, mine, .. }| Line {
             at,
@@ -77,11 +78,47 @@ pub(crate) fn lines(before: &Fields, after: &Fields) -> Vec<Line> {
         .collect()
 }
 
+/// What the log keeps of a value when values are left out.
+pub(crate) const NOT_KEPT: &str = "(value not kept)";
+
+/// Cut a line's typed text down to its type: the text is the type's name, a space, the value,
+/// and no type's name has a space in it.
+fn type_only(text: &mut Option<String>) {
+    if let Some(text) = text {
+        let kind = text.split(' ').next().unwrap_or_default();
+        *text = format!("{kind} {NOT_KEPT}");
+    }
+}
+
+/// Whether `after` differs from `before` at all.
+pub(crate) fn differ(before: &Fields, after: &Fields) -> bool {
+    !lines_from(before, after, None).is_empty()
+}
+
 impl App {
+    /// The lines that turn `before` into `after`. A reference into a database other than the
+    /// one in use names it.
+    pub(crate) fn lines(self, before: &Fields, after: &Fields) -> Vec<Line> {
+        let home = crate::refs::home(self);
+        let home = home
+            .as_ref()
+            .map(|(project, database)| Home { project, database });
+        lines_from(before, after, home)
+    }
+
     /// Record a write the server applied.
-    pub(crate) fn log(self, kind: Kind, docs: Vec<Touched>) {
+    pub(crate) fn log(self, kind: Kind, mut docs: Vec<Touched>) {
         if docs.is_empty() {
             return;
+        }
+        if self
+            .status
+            .with_untracked(|s| s.as_ref().is_some_and(|s| s.prefs.redact_log))
+        {
+            for line in docs.iter_mut().flat_map(|doc| doc.lines.iter_mut()) {
+                type_only(&mut line.before);
+                type_only(&mut line.after);
+            }
         }
         let at = String::from(js_sys::Date::new_0().to_iso_string());
         self.activity
@@ -96,6 +133,21 @@ enum Show {
     Removals,
 }
 
+/// Whether the entry mentions `needle` (lower case): in the kind of change, a document path, a
+/// field's place, or a value before or after.
+fn mentions(entry: &Entry, needle: &str) -> bool {
+    let has = |text: &str| text.to_lowercase().contains(needle);
+    has(entry.kind.label())
+        || entry.docs.iter().any(|doc| {
+            has(&doc.path)
+                || doc.lines.iter().any(|line| {
+                    has(&line.at)
+                        || line.before.as_deref().is_some_and(has)
+                        || line.after.as_deref().is_some_and(has)
+                })
+        })
+}
+
 fn matching(app: App, show: Show, find: &str) -> Vec<Entry> {
     let find = find.trim();
     app.activity.with(|entries| {
@@ -106,7 +158,7 @@ fn matching(app: App, show: Show, find: &str) -> Vec<Entry> {
                 Show::Edits => !entry.kind.removes(),
                 Show::Removals => entry.kind.removes(),
             })
-            .filter(|entry| find.is_empty() || entry.docs.iter().any(|d| d.path.contains(find)))
+            .filter(|entry| find.is_empty() || mentions(entry, &find.to_lowercase()))
             .cloned()
             .collect()
     })
@@ -126,6 +178,8 @@ fn entry_view(app: App, entry: Entry) -> impl IntoView {
         _ => format!("{count} documents"),
     };
     let values: usize = entry.docs.iter().map(|d| d.lines.len()).sum();
+    // A deleted document cannot be opened; a restored one can.
+    let gone = entry.kind.removes() && entry.kind != Kind::Restore;
     view! {
         <details class="act-entry">
             <summary>
@@ -139,9 +193,11 @@ fn entry_view(app: App, entry: Entry) -> impl IntoView {
                 view! {
                     <div class="act-docrow">
                         <b class="mono">{format!("/{}", doc.path)}</b>
-                        <button class="btn quiet small" on:click=move |_| app.open_editor(path.clone())>
-                            "Open"
-                        </button>
+                        {(!gone).then(|| view! {
+                            <button class="btn quiet small" on:click=move |_| app.open_editor(path.clone())>
+                                "Open"
+                            </button>
+                        })}
                     </div>
                     <ul class="ed-changes">
                         {doc.lines.into_iter().map(|line| view! {
@@ -195,7 +251,7 @@ pub(crate) fn Activity() -> impl IntoView {
                         {tab(Show::Edits, "Edits")}
                         {tab(Show::Removals, "Deletes and restores")}
                     </div>
-                    <input id="act-find" aria-label="Filter by document path" placeholder="Filter by document path"
+                    <input id="act-find" aria-label="Filter changes" placeholder="Filter by path, field, value or kind of change"
                         autocomplete="off" prop:value=move || find.get()
                         on:input=move |ev| find.set(event_target_value(&ev)) />
                     <button class="btn small" on:click=move |_| {

@@ -58,6 +58,22 @@ export function read_chosen_file(id) {
   if (file.size > 32768) { return Promise.resolve('too-large'); }
   return file.text();
 }
+export function hold_widths(wrap, key) {
+  const table = wrap && wrap.querySelector('table.grid');
+  if (!table || (table.dataset.held || '') === key) { return; }
+  const heads = Array.from(table.querySelectorAll('thead th'));
+  table.style.tableLayout = '';
+  table.style.width = '';
+  heads.forEach((th) => { th.style.width = ''; });
+  delete table.dataset.held;
+  if (!key) { return; }
+  const widths = heads.map((th) => th.getBoundingClientRect().width);
+  let sum = 0;
+  heads.forEach((th, i) => { th.style.width = widths[i] + 'px'; sum += widths[i]; });
+  table.style.width = sum + 'px';
+  table.style.tableLayout = 'fixed';
+  table.dataset.held = key;
+}
 export function is_mac() { return /Mac|iPhone|iPad/.test(navigator.platform || ''); }
 export function move_focus(container_id, delta) {
   const box = document.getElementById(container_id);
@@ -87,6 +103,10 @@ extern "C" {
     /// Click the element with this id: opens a hidden file chooser from a real button.
     pub fn click_element(id: &str);
     fn read_chosen_file(id: &str) -> js_sys::Promise;
+    /// Hold the columns of the grid inside `wrap` at the widths they have now, until `key`
+    /// changes; an empty key lets them follow their content again. A held column cuts a longer
+    /// value with an ellipsis.
+    pub fn hold_widths(wrap: &leptos::web_sys::Element, key: &str);
     /// Whether this is an Apple platform, where the command key is the shortcut modifier.
     pub fn is_mac() -> bool;
     /// Move focus `delta` items along the `[data-roving]` elements inside a container.

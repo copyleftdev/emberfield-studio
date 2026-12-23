@@ -112,11 +112,51 @@ impl Store {
             .execute("DELETE FROM setting WHERE key = ?1", [key])?;
         Ok(())
     }
+
+    /// How many settings have a key that starts with `prefix`.
+    ///
+    /// # Errors
+    /// SQLite refused.
+    pub fn count_prefix(&self, prefix: &str) -> Result<u64, StoreError> {
+        let count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM setting WHERE substr(key, 1, length(?1)) = ?1",
+            [prefix],
+            |row| row.get(0),
+        )?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    /// Forget every setting whose key starts with `prefix`.
+    ///
+    /// # Errors
+    /// SQLite refused.
+    pub fn remove_prefix(&self, prefix: &str) -> Result<(), StoreError> {
+        let _rows = self.connection.execute(
+            "DELETE FROM setting WHERE substr(key, 1, length(?1)) = ?1",
+            [prefix],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Store;
+
+    #[test]
+    fn a_prefix_counts_and_forgets_only_its_own_keys() {
+        let store = Store::in_memory().unwrap();
+        store.set_setting("draft:a", "1").unwrap();
+        store.set_setting("draft:b", "2").unwrap();
+        store.set_setting("drafts", "3").unwrap();
+        store.set_setting("d%", "4").unwrap();
+        assert_eq!(store.count_prefix("draft:").unwrap(), 2);
+        assert_eq!(store.count_prefix("d%").unwrap(), 1);
+        store.remove_prefix("draft:").unwrap();
+        assert_eq!(store.count_prefix("draft:").unwrap(), 0);
+        assert_eq!(store.setting("drafts").unwrap().as_deref(), Some("3"));
+        assert_eq!(store.setting("d%").unwrap().as_deref(), Some("4"));
+    }
 
     #[test]
     fn settings_persist_across_reopen() {

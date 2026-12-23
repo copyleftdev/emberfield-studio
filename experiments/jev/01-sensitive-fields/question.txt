@@ -1,0 +1,1 @@
+Does this database field hold personal data, a credential or secret, or financial account details?

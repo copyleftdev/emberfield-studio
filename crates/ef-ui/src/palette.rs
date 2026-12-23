@@ -59,6 +59,82 @@ const COMMANDS: [(Command, Icon, &str); 13] = [
     (Command::Disconnect, Icon::Unplug, "Disconnect"),
 ];
 
+/// One line of the palette: a command, a collection of this database to open, or the document
+/// at a path that was typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Entry {
+    Command(Command, Icon, &'static str),
+    Collection(String),
+    Document(String),
+}
+
+/// The most collections listed under the commands. A bound on the list's length; typing narrows.
+const MAX_COLLECTIONS: usize = 50;
+
+/// The document path in `typed`, if it is one: `collection/document`, an even number of parts.
+fn document_path(typed: &str) -> Option<String> {
+    let path = typed.trim().trim_matches('/');
+    let parts: Vec<&str> = path.split('/').collect();
+    (parts.len() >= 2 && parts.len().is_multiple_of(2) && parts.iter().all(|p| !p.is_empty()))
+        .then(|| path.to_owned())
+}
+
+/// What the palette lists for the text typed: the document at that path, the commands that
+/// match, then the collections that match.
+fn entries(app: App, typed: &str) -> Vec<Entry> {
+    let needle = typed.trim().to_lowercase();
+    let mut found: Vec<Entry> = document_path(typed)
+        .map(Entry::Document)
+        .into_iter()
+        .collect();
+    found.extend(
+        COMMANDS
+            .into_iter()
+            .filter(|(_, _, label)| label.to_lowercase().contains(&needle))
+            .map(|(command, glyph, label)| Entry::Command(command, glyph, label)),
+    );
+    app.collections.with(|collections| {
+        found.extend(
+            collections
+                .iter()
+                .filter(|name| name.to_lowercase().contains(&needle))
+                .take(MAX_COLLECTIONS)
+                .cloned()
+                .map(Entry::Collection),
+        );
+    });
+    found
+}
+
+fn choose(app: App, entry: Entry) {
+    match entry {
+        Entry::Command(command, _, _) => perform(app, command),
+        Entry::Collection(name) => {
+            bridge::close_dialog(PALETTE);
+            app.go(Region::Explorer);
+            app.open_collection(name);
+        }
+        Entry::Document(path) => {
+            bridge::close_dialog(PALETTE);
+            app.open_editor(path);
+        }
+    }
+}
+
+fn entry_view(entry: &Entry) -> impl IntoView + use<> {
+    match entry {
+        Entry::Command(_, glyph, label) => view! { {icon(*glyph)} {*label} }.into_any(),
+        Entry::Collection(name) => view! {
+            {icon(Icon::Tree)} "Open collection " <b class="mono">{ef_core::display::name_shown(name)}</b>
+        }
+        .into_any(),
+        Entry::Document(path) => view! {
+            {icon(Icon::Link)} "Open document " <b class="mono">"/" {ef_core::display::name_shown(path)}</b>
+        }
+        .into_any(),
+    }
+}
+
 fn perform(app: App, command: Command) {
     bridge::close_dialog(PALETTE);
     match command {
@@ -88,7 +164,7 @@ fn perform(app: App, command: Command) {
                 app.say("Nothing deleted in this session is waiting to be restored.");
             }
         }
-        Command::Disconnect => app.disconnect(),
+        Command::Disconnect => bridge::open_dialog(crate::shell::DISCONNECT),
     }
 }
 
@@ -98,13 +174,7 @@ pub(crate) fn Palette() -> impl IntoView {
     let app = expect_context::<App>();
     let typed = RwSignal::new(String::new());
     let at = RwSignal::new(0_usize);
-    let matches = move || {
-        let needle = typed.get().trim().to_lowercase();
-        COMMANDS
-            .into_iter()
-            .filter(|(_, _, label)| label.to_lowercase().contains(&needle))
-            .collect::<Vec<_>>()
-    };
+    let matches = move || typed.with(|typed| entries(app, typed));
     let on_key = move |ev: leptos::ev::KeyboardEvent| {
         let found = matches();
         let Some(last) = found.len().checked_sub(1) else {
@@ -114,9 +184,9 @@ pub(crate) fn Palette() -> impl IntoView {
             "ArrowDown" => at.update(|i| *i = (*i + 1).min(last)),
             "ArrowUp" => at.update(|i| *i = i.saturating_sub(1)),
             "Enter" => {
-                if let Some((command, _, _)) = found.get(at.get_untracked().min(last)) {
+                if let Some(entry) = found.get(at.get_untracked().min(last)) {
                     typed.set(String::new());
-                    perform(app, *command);
+                    choose(app, entry.clone());
                 }
             }
             _ => return,
@@ -127,8 +197,8 @@ pub(crate) fn Palette() -> impl IntoView {
         <dialog id=PALETTE aria-label="Command palette">
             <div class="pal-in">
                 {icon(Icon::Search)}
-                <label for="palette-input" class="sr-only">"Search commands"</label>
-                <input id="palette-input" placeholder="Type a command" autocomplete="off"
+                <label for="palette-input" class="sr-only">"Search commands and collections"</label>
+                <input id="palette-input" placeholder="A command, a collection, or a document path" autocomplete="off"
                     role="combobox" aria-controls="palette-list" aria-expanded="true"
                     prop:value=move || typed.get()
                     on:input=move |ev| {
@@ -138,40 +208,59 @@ pub(crate) fn Palette() -> impl IntoView {
                     on:keydown=on_key />
                 <kbd>"Esc"</kbd>
             </div>
-            <ul id="palette-list" class="pal-list" role="listbox" aria-label="Commands">
-                {move || matches().into_iter().enumerate().map(|(index, (command, glyph, label))| view! {
-                    <li role="option" aria-selected=move || if at.get() == index { "true" } else { "false" }
-                        on:click=move |_| {
-                            typed.set(String::new());
-                            perform(app, command);
-                        }>
-                        {icon(glyph)} {label}
-                    </li>
+            <ul id="palette-list" class="pal-list" role="listbox" aria-label="Commands and collections">
+                {move || matches().into_iter().enumerate().map(|(index, entry)| {
+                    let shown = entry_view(&entry);
+                    view! {
+                        <li role="option" aria-selected=move || if at.get() == index { "true" } else { "false" }
+                            on:click=move |_| {
+                                typed.set(String::new());
+                                choose(app, entry.clone());
+                            }>
+                            {shown}
+                        </li>
+                    }
                 }).collect_view()}
+                <Show when=move || matches().is_empty()>
+                    <li class="note" role="presentation">"Nothing matches. A document opens by its path: collection/document."</li>
+                </Show>
             </ul>
         </dialog>
     }
 }
 
+/// What the keys do: every shortcut the app listens for.
+pub(crate) const KEYS: [(&str, &str); 12] = [
+    ("⌘/Ctrl K", "Command palette"),
+    ("⌘/Ctrl Enter", "Run the query"),
+    (
+        "↑ ↓ Home End",
+        "Move through rows, collections and palette entries",
+    ),
+    (
+        "Enter",
+        "Show the row in the inspector; choose the palette entry",
+    ),
+    ("Space", "Tick or clear the row"),
+    ("Shift + header click", "Add a field to the sort"),
+    ("⌘/Ctrl S", "In a draft: review the changes"),
+    ("⌘/Ctrl Z", "In a draft: undo the last edit"),
+    ("⌘/Ctrl Shift Z", "In a draft: redo"),
+    ("⌘/Ctrl Y", "In a draft: redo"),
+    ("Enter", "In a value box: apply; Shift Enter adds a line"),
+    ("Esc", "Close a dialog"),
+];
+
 /// What the keys do.
 #[component]
 pub(crate) fn Shortcuts() -> impl IntoView {
-    let rows = [
-        ("⌘/Ctrl K", "Command palette"),
-        ("⌘/Ctrl Enter", "Run query"),
-        ("↑ ↓ Home End", "Move through rows and collections"),
-        ("Enter", "Show the row in the inspector"),
-        ("Space", "Tick or clear the row"),
-        ("Shift + header click", "Add a field to the sort"),
-        ("Esc", "Close a dialog"),
-    ];
     view! {
         <dialog id=SHORTCUTS aria-labelledby="shortcuts-title">
             <div class="dlg-body">
                 <h2 id="shortcuts-title">"Keyboard shortcuts"</h2>
                 <table>
                     <tbody>
-                        {rows.into_iter().map(|(keys, what)| view! {
+                        {KEYS.into_iter().map(|(keys, what)| view! {
                             <tr><td><kbd>{keys}</kbd></td><td>{what}</td></tr>
                         }).collect_view()}
                     </tbody>

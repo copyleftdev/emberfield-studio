@@ -27,7 +27,10 @@ pub fn hint(kind: &str) -> &'static str {
         "double" => "A number, or NaN, Infinity, -Infinity.",
         "timestamp" => "Like 2026-12-21T16:04:11.482Z.",
         "bytes" => "Base64 with padding.",
-        "reference" => "A document path in this database, like orders/ord_1.",
+        "reference" => {
+            "A document path in this database, like orders/ord_1. For another database, the \
+             whole name: projects/…/databases/…/documents/orders/ord_1."
+        }
         "geopoint" => "Latitude, longitude in degrees, like 45.52, -122.68.",
         "vector" => "Numbers separated by commas.",
         "map" => "Starts empty. Add keys to it afterwards.",
@@ -53,11 +56,21 @@ fn double(text: &str) -> Option<f64> {
 }
 
 fn reference(text: &str, root: &str) -> Result<Value, String> {
-    let path = text.trim_matches('/');
+    // A whole resource name is how a reference into another database or project is written.
+    let elsewhere = crate::display::reference_parts(text.trim());
+    let (root, path) = match elsewhere {
+        Some(parts) if !parts.project.is_empty() && !parts.database.is_empty() => {
+            let root = text.trim().strip_suffix(parts.path).unwrap_or(root);
+            (root.trim_end_matches('/'), parts.path)
+        }
+        _ => (root, text),
+    };
+    let path = path.trim_matches('/');
     let segments = path.split('/').count();
     if path.is_empty() || !segments.is_multiple_of(2) || path.split('/').any(str::is_empty) {
         return Err(
-            "A reference is a document path: collection/document, with an even number of parts."
+            "A reference is a document path: collection/document, with an even number of parts. \
+             For another database, write projects/…/databases/…/documents/ before it."
                 .to_owned(),
         );
     }
@@ -207,6 +220,13 @@ mod tests {
             parse("reference", "/orders/ord_1", ROOT),
             Ok(Value::Reference(format!("{ROOT}/orders/ord_1")))
         );
+        // Another database or project is written with the whole name and kept as written.
+        let other = "projects/elsewhere/databases/archive/documents/orders/ord_1";
+        assert_eq!(
+            parse("reference", other, ROOT),
+            Ok(Value::Reference(other.to_owned()))
+        );
+        assert!(parse("reference", "projects/p/databases/d/documents/orders", ROOT).is_err());
         for kind in ["map", "array"] {
             let empty = parse(kind, "ignored", ROOT).unwrap();
             assert_eq!(editable(&empty, ROOT), None);

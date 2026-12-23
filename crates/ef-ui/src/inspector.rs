@@ -5,7 +5,8 @@ use crate::bridge;
 use crate::icons::{Icon, icon};
 use crate::model::{App, Doc, failure_title};
 use ef_api::{ApiError, Request, Response};
-use ef_core::display::glyph;
+use ef_core::display::{glyph, name_shown};
+use ef_core::draft::value_at;
 use ef_core::inspect::{FieldRow, rows};
 use ef_value::{Kind, Value};
 use leptos::prelude::*;
@@ -157,6 +158,7 @@ fn Tabs(tab: RwSignal<Tab>) -> impl IntoView {
 
 #[component]
 fn Fields(doc: Memo<Option<Doc>>) -> impl IntoView {
+    let app = expect_context::<App>();
     let expanded = RwSignal::new(BTreeSet::<String>::new());
     // A different document starts closed: expansion keys belong to the document they came from.
     let _effect = Effect::new(move |_| {
@@ -166,7 +168,21 @@ fn Fields(doc: Memo<Option<Doc>>) -> impl IntoView {
     let listed = move || {
         doc.with(|d| {
             d.as_ref()
-                .map(|d| expanded.with(|open| rows(&d.fields, open)))
+                .map(|d| {
+                    expanded.with(|open| {
+                        rows(&d.fields, open)
+                            .into_iter()
+                            .map(|row| {
+                                let target = match value_at(&d.fields, &row.path) {
+                                    Some(Value::Reference(name)) => Points::Reference(name.clone()),
+                                    Some(Value::String(id)) => Points::Id(id.clone()),
+                                    _ => Points::Nowhere,
+                                };
+                                (row, target)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
                 .unwrap_or_default()
         })
     };
@@ -175,12 +191,24 @@ fn Fields(doc: Memo<Option<Doc>>) -> impl IntoView {
             <Show when=move || listed().is_empty()>
                 <p class="side-note">"This document has no fields."</p>
             </Show>
-            {move || listed().into_iter().map(|row| field_row(row, expanded)).collect_view()}
+            {move || listed().into_iter().map(|(row, target)| field_row(app, row, target, expanded)).collect_view()}
         </div>
     }
 }
 
-fn field_row(row: FieldRow, expanded: RwSignal<BTreeSet<String>>) -> impl IntoView + use<> {
+/// What a value may open: a reference's document, or the document a string may be the ID of.
+enum Points {
+    Reference(String),
+    Id(String),
+    Nowhere,
+}
+
+fn field_row(
+    app: App,
+    row: FieldRow,
+    target: Points,
+    expanded: RwSignal<BTreeSet<String>>,
+) -> impl IntoView + use<> {
     let key = row.key.clone();
     let toggle = move |_| {
         expanded.update(|open| {
@@ -213,8 +241,16 @@ fn field_row(row: FieldRow, expanded: RwSignal<BTreeSet<String>>) -> impl IntoVi
         <div class="f" style=indent>
             {disclosure}
             <span class="tg" title=row.kind.name()>{glyph(row.kind)}</span>
-            <span class="nm field-name">{row.label.clone()}</span>
-            <span class=class>{row.text}</span>
+            <span class="nm field-name">{name_shown(&row.label)}</span>
+            {match target {
+                Points::Reference(name) => view! { <span class=class>{crate::refs::reference(app, &name)}</span> }.into_any(),
+                Points::Id(id) => {
+                    let link = ef_core::links::naming_field(&row.path)
+                        .and_then(|field| crate::refs::id_link(app, field, &id, row.text.clone()));
+                    view! { <span class=class>{link.unwrap_or_else(|| row.text.into_any())}</span> }.into_any()
+                }
+                Points::Nowhere => view! { <span class=class>{row.text}</span> }.into_any(),
+            }}
         </div>
     }
 }

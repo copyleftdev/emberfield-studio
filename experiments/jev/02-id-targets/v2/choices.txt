@@ -1,0 +1,132 @@
+--choice
+account=The field is named for, and holds the ID of, a record in the collection account
+--choice
+application=The field is named for, and holds the ID of, a record in the collection application
+--choice
+application_fee=The field is named for, and holds the ID of, a record in the collection application_fee
+--choice
+balance_transaction=The field is named for, and holds the ID of, a record in the collection balance_transaction
+--choice
+bank_account=The field is named for, and holds the ID of, a record in the collection bank_account
+--choice
+billing_credit_balance_transaction=The field is named for, and holds the ID of, a record in the collection billing_credit_balance_transaction
+--choice
+billing_credit_grant=The field is named for, and holds the ID of, a record in the collection billing_credit_grant
+--choice
+billing_feedback_option=The field is named for, and holds the ID of, a record in the collection billing_feedback_option
+--choice
+billing_meter=The field is named for, and holds the ID of, a record in the collection billing_meter
+--choice
+billing_portal_configuration=The field is named for, and holds the ID of, a record in the collection billing_portal_configuration
+--choice
+card=The field is named for, and holds the ID of, a record in the collection card
+--choice
+charge=The field is named for, and holds the ID of, a record in the collection charge
+--choice
+checkout_session=The field is named for, and holds the ID of, a record in the collection checkout_session
+--choice
+climate_product=The field is named for, and holds the ID of, a record in the collection climate_product
+--choice
+connect_collection_transfer=The field is named for, and holds the ID of, a record in the collection connect_collection_transfer
+--choice
+coupon=The field is named for, and holds the ID of, a record in the collection coupon
+--choice
+credit_note=The field is named for, and holds the ID of, a record in the collection credit_note
+--choice
+customer=The field is named for, and holds the ID of, a record in the collection customer
+--choice
+customer_balance_transaction=The field is named for, and holds the ID of, a record in the collection customer_balance_transaction
+--choice
+customer_cash_balance_transaction=The field is named for, and holds the ID of, a record in the collection customer_cash_balance_transaction
+--choice
+discount=The field is named for, and holds the ID of, a record in the collection discount
+--choice
+dispute=The field is named for, and holds the ID of, a record in the collection dispute
+--choice
+entitlements_feature=The field is named for, and holds the ID of, a record in the collection entitlements_feature
+--choice
+fee_refund=The field is named for, and holds the ID of, a record in the collection fee_refund
+--choice
+file=The field is named for, and holds the ID of, a record in the collection file
+--choice
+financial_connections_account_ownership=The field is named for, and holds the ID of, a record in the collection financial_connections_account_ownership
+--choice
+identity_verification_report=The field is named for, and holds the ID of, a record in the collection identity_verification_report
+--choice
+invoice=The field is named for, and holds the ID of, a record in the collection invoice
+--choice
+issuing_authorization=The field is named for, and holds the ID of, a record in the collection issuing_authorization
+--choice
+issuing_card=The field is named for, and holds the ID of, a record in the collection issuing_card
+--choice
+issuing_cardholder=The field is named for, and holds the ID of, a record in the collection issuing_cardholder
+--choice
+issuing_dispute=The field is named for, and holds the ID of, a record in the collection issuing_dispute
+--choice
+issuing_personalization_design=The field is named for, and holds the ID of, a record in the collection issuing_personalization_design
+--choice
+issuing_physical_bundle=The field is named for, and holds the ID of, a record in the collection issuing_physical_bundle
+--choice
+issuing_token=The field is named for, and holds the ID of, a record in the collection issuing_token
+--choice
+issuing_transaction=The field is named for, and holds the ID of, a record in the collection issuing_transaction
+--choice
+mandate=The field is named for, and holds the ID of, a record in the collection mandate
+--choice
+payment_intent=The field is named for, and holds the ID of, a record in the collection payment_intent
+--choice
+payment_link=The field is named for, and holds the ID of, a record in the collection payment_link
+--choice
+payment_method=The field is named for, and holds the ID of, a record in the collection payment_method
+--choice
+payment_record=The field is named for, and holds the ID of, a record in the collection payment_record
+--choice
+payout=The field is named for, and holds the ID of, a record in the collection payout
+--choice
+price=The field is named for, and holds the ID of, a record in the collection price
+--choice
+product=The field is named for, and holds the ID of, a record in the collection product
+--choice
+promotion_code=The field is named for, and holds the ID of, a record in the collection promotion_code
+--choice
+quote=The field is named for, and holds the ID of, a record in the collection quote
+--choice
+refund=The field is named for, and holds the ID of, a record in the collection refund
+--choice
+reserve_transaction=The field is named for, and holds the ID of, a record in the collection reserve_transaction
+--choice
+review=The field is named for, and holds the ID of, a record in the collection review
+--choice
+rule=The field is named for, and holds the ID of, a record in the collection rule
+--choice
+setup_attempt=The field is named for, and holds the ID of, a record in the collection setup_attempt
+--choice
+setup_intent=The field is named for, and holds the ID of, a record in the collection setup_intent
+--choice
+shipping_rate=The field is named for, and holds the ID of, a record in the collection shipping_rate
+--choice
+source=The field is named for, and holds the ID of, a record in the collection source
+--choice
+subscription=The field is named for, and holds the ID of, a record in the collection subscription
+--choice
+subscription_schedule=The field is named for, and holds the ID of, a record in the collection subscription_schedule
+--choice
+tax_code=The field is named for, and holds the ID of, a record in the collection tax_code
+--choice
+tax_deducted_at_source=The field is named for, and holds the ID of, a record in the collection tax_deducted_at_source
+--choice
+tax_rate=The field is named for, and holds the ID of, a record in the collection tax_rate
+--choice
+terminal_location=The field is named for, and holds the ID of, a record in the collection terminal_location
+--choice
+test_helpers_test_clock=The field is named for, and holds the ID of, a record in the collection test_helpers_test_clock
+--choice
+topup=The field is named for, and holds the ID of, a record in the collection topup
+--choice
+transfer=The field is named for, and holds the ID of, a record in the collection transfer
+--choice
+transfer_reversal=The field is named for, and holds the ID of, a record in the collection transfer_reversal
+--choice
+treasury_transaction=The field is named for, and holds the ID of, a record in the collection treasury_transaction
+--choice
+none=The field's name does not say it is the ID of a record in one of these collections; this includes the record's own id, and text, labels, numbers, dates and outside reference numbers

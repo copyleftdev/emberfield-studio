@@ -61,6 +61,50 @@ pub fn page_order(query: &Query) -> Vec<Order> {
     out
 }
 
+/// The value at `path` in `fields`, following map keys; `None` when it is missing.
+fn value_at<'a>(fields: &'a ef_value::Fields, path: &FieldPath) -> Option<&'a ef_value::Value> {
+    let mut segments = path.segments().iter();
+    let first = fields.get(segments.next()?)?;
+    segments.try_fold(first, |at, key| match at {
+        ef_value::Value::Map(inner) => inner.get(key),
+        _ => None,
+    })
+}
+
+/// Where document `a` stands against document `b` in `order` (as [`page_order`] gives it): each
+/// is its path below the database root and its fields. A listener reports changes with no
+/// positions, so a client puts the rows in order with this. A missing field sorts first; the
+/// server never returns such a document for a field it orders by.
+#[must_use]
+pub fn compare_documents(
+    order: &[Order],
+    a: (&str, &ef_value::Fields),
+    b: (&str, &ef_value::Fields),
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    for term in order {
+        let found = if is_name(&term.path) {
+            a.0.split('/').cmp(b.0.split('/'))
+        } else {
+            match (value_at(a.1, &term.path), value_at(b.1, &term.path)) {
+                (Some(left), Some(right)) => ef_value::compare(left, right),
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+            }
+        };
+        let found = if term.descending {
+            found.reverse()
+        } else {
+            found
+        };
+        if found != Ordering::Equal {
+            return found;
+        }
+    }
+    Ordering::Equal
+}
+
 #[cfg(test)]
 mod tests {
     use super::page_order;
@@ -97,5 +141,24 @@ mod tests {
             order("SELECT * FROM orders WHERE total IS NOT NULL ORDER BY __name__ DESC"),
             ["__name__ desc", "total desc"]
         );
+    }
+
+    #[test]
+    fn documents_sort_by_the_full_order_across_number_types_and_then_by_name() {
+        use super::compare_documents;
+        use ef_value::{Fields, Value};
+        let doc = |total: Value| -> Fields { [("total".to_owned(), total)].into_iter().collect() };
+        let query = crate::parse("SELECT * FROM orders ORDER BY total DESC").unwrap();
+        let order = page_order(&query);
+        let mut rows = [
+            ("orders/b", doc(Value::Integer(5))),
+            ("orders/a", doc(Value::Double(5.5))),
+            ("orders/c", doc(Value::Integer(5))),
+            ("orders/d", doc(Value::Integer(9))),
+        ];
+        rows.sort_by(|a, b| compare_documents(&order, (a.0, &a.1), (b.0, &b.1)));
+        let names: Vec<_> = rows.iter().map(|row| row.0).collect();
+        // Ties on `total` fall to the name, in the direction of the last written term.
+        assert_eq!(names, ["orders/d", "orders/a", "orders/c", "orders/b"]);
     }
 }

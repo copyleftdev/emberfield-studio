@@ -540,7 +540,20 @@ fn notes_say_what_a_query_leaves_out_or_costs() {
     );
     assert_eq!(
         codes("SELECT * FROM orders WHERE a != 1 AND a != 2 LIMIT 5 OFFSET 0"),
-        ["inequality-excludes-missing"]
+        ["inequality-excludes-missing", "two-not-equal"]
+    );
+    assert_eq!(
+        codes("SELECT * FROM orders WHERE ARRAY_CONTAINS(t, 1) AND ARRAY_CONTAINS(t, 2) LIMIT 5"),
+        ["two-array-contains"]
+    );
+    assert_eq!(
+        codes("SELECT * FROM orders WHERE ARRAY_CONTAINS(t, 1) LIMIT 5"),
+        Vec::<&str>::new()
+    );
+    // Across OR the limits hold for each branch: nothing is claimed.
+    assert_eq!(
+        codes("SELECT * FROM orders WHERE ARRAY_CONTAINS(t, 1) OR ARRAY_CONTAINS(t, 2) LIMIT 5"),
+        Vec::<&str>::new()
     );
     assert_eq!(
         codes("SELECT * FROM COLLECTION_GROUP(items) LIMIT 5 OFFSET 10"),

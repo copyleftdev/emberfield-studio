@@ -61,7 +61,7 @@ fn ConnectError() -> impl IntoView {
     view! { {move || app.connect_error.get().map(notice)} }
 }
 
-fn account_words(account: &Account) -> String {
+pub(crate) fn account_words(account: &Account) -> String {
     let source = match account.source {
         AccountSource::Gcloud => "gcloud credentials",
         AccountSource::EnvFile => "GOOGLE_APPLICATION_CREDENTIALS",
@@ -416,7 +416,7 @@ fn AddKey() -> impl IntoView {
 }
 
 #[component]
-fn Emulators() -> impl IntoView {
+pub(crate) fn Emulators() -> impl IntoView {
     let app = expect_context::<App>();
     let emulators = move || {
         app.status
@@ -494,6 +494,14 @@ fn Found(emulator: DetectedEmulator) -> impl IntoView {
     }
 }
 
+/// Whether `host` (`name:port`) names this machine: `localhost`, a 127.x address or `[::1]`.
+/// An empty box is not warned about.
+fn on_this_machine(host: &str) -> bool {
+    let host = host.trim();
+    let name = host.rsplit_once(':').map_or(host, |(name, _port)| name);
+    name.is_empty() || name == "localhost" || name == "[::1]" || name.starts_with("127.")
+}
+
 #[component]
 fn Manual() -> impl IntoView {
     let app = expect_context::<App>();
@@ -532,6 +540,12 @@ fn Manual() -> impl IntoView {
                 <input id="m-database" class="input mono" autocomplete="off" spellcheck="false"
                     prop:value=move || database.get()
                     on:input=move |ev| database.set(event_target_value(&ev)) />
+                <Show when=move || host.with(|host| !on_this_machine(host))>
+                    <p class="dlg-note" id="m-remote">
+                        "This address is not on this machine. An emulator connection sends no credentials, \
+                         is not encrypted, and allows writes: use it only for an emulator you run."
+                    </p>
+                </Show>
                 <button class="btn" type="submit" disabled=move || app.connecting.get()>
                     "Connect"
                 </button>

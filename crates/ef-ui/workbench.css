@@ -104,6 +104,7 @@ main{grid-area:main;display:flex;flex-direction:column;min-width:0;min-height:0;
 
 .gridwrap{flex:1;min-height:0;overflow:auto;margin:8px 16px 0;border:1px solid var(--border);border-radius:8px;background:var(--surface);position:relative}
 .gridwrap[aria-busy=true] tbody{opacity:.55}
+table.grid[data-held] th,table.grid[data-held] td{overflow:hidden;text-overflow:ellipsis}
 table.grid{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
 .grid th,.grid td{height:var(--row);padding:0 12px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap;font-size:12px;line-height:18px}
 .grid thead th{position:sticky;top:0;z-index:2;height:40px;background:var(--raised);font-weight:500;color:var(--secondary)}
@@ -306,6 +307,7 @@ main .query { margin: 8px 16px 0; }
 .ed-change { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
 .ed-edit { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ed-edit select, .ed-edit input { height: 28px; border: 1px solid var(--control); border-radius: 4px; background: var(--surface); padding: 0 8px; }
+.ed-edit textarea { flex: 1; min-width: 120px; min-height: 28px; max-height: 40vh; box-sizing: border-box; border: 1px solid var(--control); border-radius: 4px; background: var(--surface); color: inherit; padding: 4px 8px; font: inherit; font-family: var(--mono); line-height: 18px; resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ed-edit input { flex: 1; min-width: 120px; font-family: var(--mono); }
 .ed-add { margin-top: 12px; }
 .ed-changes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -321,7 +323,7 @@ main .query { margin: 8px 16px 0; }
 #delete-dialog .addf input { width: 100%; }
 .ed-target { flex-basis: 100%; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--secondary); }
 .ed-add .ed-edit { flex-wrap: nowrap; }
-.ed-add .ed-edit input { min-width: 260px; }
+.ed-add .ed-edit input, .ed-add .ed-edit textarea { min-width: 260px; }
 .ed-compare { border-collapse: collapse; width: 100%; font-size: 12px; }
 .ed-compare th { text-align: left; font-weight: 500; color: var(--secondary); padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .dlg-body .ed-compare td { padding: 6px 8px; width: auto; color: var(--text); overflow-wrap: anywhere; vertical-align: top; }
@@ -428,3 +430,38 @@ details.more > summary::-webkit-details-marker { display: none; }
 tr.live-changed > th:first-of-type, tr.live-changed > td:first-child { box-shadow: inset 3px 0 0 var(--changed); }
 tr.live-added > th:first-of-type, tr.live-added > td:first-child { box-shadow: inset 3px 0 0 var(--ok, #2e9e5b); }
 .live-banner { border-color: var(--changed); }
+/* A reference that opens its document, and the name of another database beside one that cannot. */
+button.ref-open { border: 0; background: none; padding: 0; cursor: pointer; font-size: inherit; line-height: inherit; }
+button.ref-open:hover { text-decoration: underline; }
+button.ref-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+.ref-place { font-family: var(--sans, inherit); color: var(--secondary); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; font-size: 11px; }
+/* The space of the rows a long result does not draw. */
+.grid tbody tr.pad, .grid tbody tr.pad:hover { background: none; }
+
+/* The typed source of a draft, as text that can be changed. */
+.src-edit { display: flex; flex-direction: column; gap: 8px; padding: 12px; min-height: 0; flex: 1; }
+.src-edit textarea.src { flex: 1; min-height: 320px; width: 100%; resize: vertical; border: 1px solid var(--control); border-radius: 6px; background: var(--surface); color: var(--text); tab-size: 2; }
+.src-edit textarea.src:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.src-actions { display: flex; gap: 8px; }
+.sdk-lang { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--secondary); }
+.miss-path { font-style: italic; margin-right: 8px; }
+
+.grid tr.missing-row th.idc{color:var(--secondary)}
+.grid tr.missing-row td{white-space:normal}
+.grid tr.missing-row .sub,#missing-list .sub{display:inline-flex;align-items:center;gap:6px;height:24px;margin-left:8px;padding:0 6px;border:0;border-radius:4px;background:none;color:var(--secondary);cursor:pointer}
+.grid tr.missing-row .sub:hover,#missing-list .sub:hover{background:var(--hover);color:var(--text)}
+
+.settings h3{font-size:12px;line-height:16px;font-weight:600;color:var(--secondary);margin:16px 0 8px}
+.settings .note{margin:8px 0 0;max-width:68ch}
+.set-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.set-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.set-list li{display:flex;align-items:center;gap:12px;min-height:36px;padding:4px 0;border-bottom:1px solid var(--border)}
+.set-list li:last-child{border-bottom:0}
+.set-check{display:flex;align-items:center;gap:8px;margin-top:16px}
+.facts.wide{margin:16px 0 0}
+.set-keys{border-collapse:collapse}
+.set-keys td{padding:4px 16px 4px 0;vertical-align:top}
+
+/* A string that its field's name says is another document's ID: a link, dotted because it is a guess. */
+button.id-open { color: inherit; font-family: inherit; text-align: inherit; text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-color: var(--secondary); }
+button.id-open:hover { text-decoration-style: solid; }

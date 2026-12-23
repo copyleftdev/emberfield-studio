@@ -1,0 +1,8 @@
+284 held-out fields
+rule : errors 41, links found 105 of 142, wrong links 7, missed 34, unanswered 0
+arm A, Jev alone    : errors 39, links found 118 of 142, wrong links 24, missed 15, unanswered 0
+  right where the rule is wrong 20, wrong where the rule is right 18, exact McNemar p = 0.8714
+  G1 better: FAIL   G2 no more wrong links: FAIL
+arm B, rule then Jev: errors 39, links found 107 of 142, wrong links 7, missed 32, unanswered 0
+  right where the rule is wrong 2, wrong where the rule is right 0, exact McNemar p = 0.5000
+  G1 better: FAIL   G2 no more wrong links: PASS

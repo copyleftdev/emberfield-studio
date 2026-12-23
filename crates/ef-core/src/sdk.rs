@@ -1,5 +1,6 @@
-//! A query written as code for the Firebase JavaScript SDK (the modular API). Text to copy: this
-//! app never runs it.
+//! A query written as code: for the Firebase JavaScript SDK (the modular API a web app uses), or
+//! for the Node.js Admin SDK (`firebase-admin`, which a server uses and which can also return
+//! chosen fields and skip rows). Text to copy: this app never runs it.
 
 use ef_query::{AggregateKind, FieldPath, Filter, Op, Projection, Query, UnaryOp};
 use ef_value::Value;
@@ -22,6 +23,8 @@ pub struct Export {
 struct Writer {
     imports: BTreeSet<&'static str>,
     notes: BTreeSet<String>,
+    /// Whether the code is for the Admin SDK, whose calls hang off classes, not imports.
+    admin: bool,
 }
 
 /// A JavaScript string literal, which is also a JSON one.
@@ -63,6 +66,10 @@ impl Writer {
     fn field(&mut self, path: &FieldPath) -> String {
         let parts = path.segments();
         if parts == ["__name__"] {
+            if self.admin {
+                let _new = self.imports.insert("FieldPath");
+                return "FieldPath.documentId()".to_owned();
+            }
             let _new = self.imports.insert("documentId");
             return "documentId()".to_owned();
         }
@@ -108,6 +115,7 @@ impl Writer {
                     quoted(&stamp.to_string())
                 )
             }
+            Value::Reference(path) if self.admin => format!("db.doc({})", quoted(path)),
             Value::Reference(path) => {
                 let _new = self.imports.insert("doc");
                 format!("doc(db, {})", quoted(path))
@@ -119,6 +127,10 @@ impl Writer {
                     number(point.latitude),
                     number(point.longitude)
                 )
+            }
+            Value::Bytes(bytes) if self.admin => {
+                let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+                format!("Buffer.from([{}])", list.join(", "))
             }
             Value::Bytes(bytes) => {
                 let _new = self.imports.insert("Bytes");
@@ -145,8 +157,20 @@ impl Writer {
         }
     }
 
+    /// The name a filter call is written with: an import of the web SDK, or a static method
+    /// of the Admin SDK's `Filter`.
+    fn call(&mut self, name: &'static str) -> String {
+        if self.admin {
+            let _new = self.imports.insert("Filter");
+            format!("Filter.{name}")
+        } else {
+            let _new = self.imports.insert(name);
+            name.to_owned()
+        }
+    }
+
     fn leaf(&mut self, filter: &Filter) -> Result<String, String> {
-        let _new = self.imports.insert("where");
+        let call = self.call("where");
         match filter {
             Filter::Unary { path, op } => {
                 let (op, value) = match op {
@@ -155,7 +179,7 @@ impl Writer {
                     UnaryOp::IsNan => ("==", "NaN"),
                     UnaryOp::IsNotNan => ("!=", "NaN"),
                 };
-                Ok(format!("where({}, \"{op}\", {value})", self.field(path)))
+                Ok(format!("{call}({}, \"{op}\", {value})", self.field(path)))
             }
             Filter::Field { path, op, value } => {
                 let op = match op {
@@ -171,7 +195,7 @@ impl Writer {
                     Op::NotIn => "not-in",
                 };
                 let value = self.operand(value)?;
-                Ok(format!("where({}, \"{op}\", {value})", self.field(path)))
+                Ok(format!("{call}({}, \"{op}\", {value})", self.field(path)))
             }
             Filter::And(_) | Filter::Or(_) => {
                 Err("a filter group where a condition belongs".to_owned())
@@ -196,8 +220,7 @@ impl Writer {
                     } else {
                         "or"
                     };
-                    let _new = self.imports.insert(name);
-                    out.push_str(name);
+                    out.push_str(&self.call(name));
                     out.push('(');
                     stack.push(Step::Text(")"));
                     for (index, part) in parts.iter().enumerate().rev() {
@@ -306,6 +329,86 @@ pub fn javascript(query: &Query) -> Result<Export, String> {
     })
 }
 
+/// The aggregates of an Admin SDK query, run and printed.
+fn admin_aggregates(writer: &mut Writer, list: &[ef_query::Aggregate]) -> String {
+    let _new = writer.imports.insert("AggregateField");
+    let mut parts = Vec::new();
+    for aggregate in list {
+        let call = match &aggregate.kind {
+            AggregateKind::Count => "AggregateField.count()".to_owned(),
+            AggregateKind::Sum(path) => format!("AggregateField.sum({})", writer.field(path)),
+            AggregateKind::Avg(path) => format!("AggregateField.average({})", writer.field(path)),
+        };
+        parts.push(format!("  {}: {call},", quoted(&aggregate.alias)));
+    }
+    format!(
+        "const snapshot = await q.aggregate({{\n{}\n}}).get();\nconsole.log(snapshot.data());",
+        parts.join("\n")
+    )
+}
+
+/// The query as code for the Node.js Admin SDK (`firebase-admin`). Unlike the web SDK it can
+/// return chosen fields (`select`) and skip rows (`offset`).
+///
+/// # Errors
+/// The query uses something that SDK has no call for; the message names it.
+pub fn admin(query: &Query) -> Result<Export, String> {
+    let mut writer = Writer {
+        admin: true,
+        ..Writer::default()
+    };
+    let _new = writer.imports.insert("getFirestore");
+    let source = &query.source;
+    let scope = if source.all_descendants {
+        if source.parent.is_some() {
+            return Err("a collection group below one document".to_owned());
+        }
+        format!(".collectionGroup({})", quoted(&source.collection_id))
+    } else {
+        let path = source.parent.as_ref().map_or_else(
+            || source.collection_id.clone(),
+            |parent| format!("{parent}/{}", source.collection_id),
+        );
+        format!(".collection({})", quoted(&path))
+    };
+    let mut lines = vec![format!("  {scope}")];
+    if let Some(filter) = &query.filter {
+        lines.push(format!("  .where({})", writer.filter(filter)?));
+    }
+    for order in &query.order_by {
+        let direction = if order.descending { ", \"desc\"" } else { "" };
+        let field = writer.field(&order.path);
+        lines.push(format!("  .orderBy({field}{direction})"));
+    }
+    if let Some(limit) = query.limit {
+        lines.push(format!("  .limit({limit})"));
+    }
+    if let Some(offset) = query.offset {
+        lines.push(format!("  .offset({offset})"));
+    }
+    let run = match &query.projection {
+        Projection::Aggregates(list) => admin_aggregates(&mut writer, list),
+        projection => {
+            if let Projection::Fields(paths) = projection {
+                let fields: Vec<String> = paths.iter().map(|path| writer.field(path)).collect();
+                lines.push(format!("  .select({})", fields.join(", ")));
+            }
+            "const snapshot = await q.get();\nsnapshot.forEach((doc) => console.log(doc.id, doc.data()));"
+                .to_owned()
+        }
+    };
+    let imports: Vec<&str> = writer.imports.iter().copied().collect();
+    let code = format!(
+        "import {{ {} }} from \"firebase-admin/firestore\";\n\n// The default app must be initialized first: initializeApp() from \"firebase-admin/app\"\nconst db = getFirestore();\nconst q = db\n{};\n{run}\n",
+        imports.join(", "),
+        lines.join("\n"),
+    );
+    Ok(Export {
+        code,
+        notes: writer.notes.into_iter().collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::javascript;
@@ -378,5 +481,51 @@ snapshot.forEach((doc) => console.log(doc.id, doc.data()));
                 .unwrap_err()
                 .contains("OFFSET")
         );
+    }
+
+    fn server(sql: &str) -> Result<super::Export, String> {
+        super::admin(&ef_query::parse(sql).map_err(|d| format!("{d:?}"))?)
+    }
+
+    #[test]
+    fn the_admin_sdk_code_chains_calls_and_carries_chosen_fields_and_offset() {
+        let got = server(
+            "SELECT status, `ship to`.city FROM orders WHERE status IN ('paid', 'sent') AND \
+             (total >= 100 OR owner = REF('customers/c1')) ORDER BY total DESC, __name__ \
+             LIMIT 25 OFFSET 50",
+        )
+        .unwrap();
+        let want = r#"import { FieldPath, Filter, getFirestore } from "firebase-admin/firestore";
+
+// The default app must be initialized first: initializeApp() from "firebase-admin/app"
+const db = getFirestore();
+const q = db
+  .collection("orders")
+  .where(Filter.and(Filter.where("status", "in", ["paid", "sent"]), Filter.or(Filter.where("total", ">=", 100), Filter.where("owner", "==", db.doc("customers/c1")))))
+  .orderBy("total", "desc")
+  .orderBy(FieldPath.documentId())
+  .limit(25)
+  .offset(50)
+  .select("status", new FieldPath("ship to", "city"));
+const snapshot = await q.get();
+snapshot.forEach((doc) => console.log(doc.id, doc.data()));
+"#;
+        assert_eq!(got.code, want);
+    }
+
+    #[test]
+    fn the_admin_sdk_code_writes_aggregates_and_collection_groups() {
+        let got = server(
+            "SELECT COUNT(*), AVG(stars) AS mean FROM COLLECTION_GROUP(reviews) WHERE stars >= 4",
+        )
+        .unwrap();
+        for part in [
+            "import { AggregateField, Filter, getFirestore }",
+            ".collectionGroup(\"reviews\")",
+            ".where(Filter.where(\"stars\", \">=\", 4));",
+            "q.aggregate({\n  \"count\": AggregateField.count(),\n  \"mean\": AggregateField.average(\"stars\"),\n}).get()",
+        ] {
+            assert!(got.code.contains(part), "missing {part}\n{}", got.code);
+        }
     }
 }

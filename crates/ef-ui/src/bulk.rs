@@ -9,7 +9,8 @@ use crate::icons::{Icon, icon};
 use crate::model::{App, Doc, failure_title};
 use ef_api::{ApiError, BulkItem, BulkState, ErrorKind, Request, Response};
 use ef_core::bulk::{Fresh, Settled, Verdict, check_delete, check_edit, settle};
-use ef_core::display::value_text;
+use ef_core::display::{Home, value_text, value_text_from};
+use ef_core::draft::reserved_name;
 use ef_core::entry::{TYPES, hint, no_text, parse};
 use ef_value::{FieldPath, Value};
 use leptos::prelude::*;
@@ -64,6 +65,8 @@ struct Row {
     base: Option<String>,
     verdict: Option<Verdict>,
     outcome: Option<Outcome>,
+    /// What a document to be deleted held when the dry run read it: the log's "before".
+    held: Option<ef_value::Fields>,
 }
 
 /// The state of the dialog.
@@ -160,9 +163,9 @@ impl Bulk {
     /// Read the field, type and value boxes into the rows, then run the dry run.
     fn plan(self, app: App) {
         let keys = match FieldPath::parse(self.field.get_untracked().trim()) {
-            Ok(path) if path.segments().iter().any(|key| key.starts_with("__")) => {
+            Ok(path) if path.segments().iter().any(|key| reserved_name(key)) => {
                 return self.problem.set(Some(
-                    "Names starting with __ are reserved by Firestore.".to_owned(),
+                    "Names that start and end with __ are reserved by Firestore.".to_owned(),
                 ));
             }
             Ok(path) => path.segments().to_vec(),
@@ -215,6 +218,10 @@ impl Bulk {
                             check_edit(&keys, row.target.as_ref(), row.seen.as_deref(), now)
                         });
                         row.base = fresh.as_ref().and_then(|doc| doc.update_time.clone());
+                        row.held = match (kind, &fresh) {
+                            (Kind::Delete, Some(doc)) => Some(doc.fields.clone()),
+                            _ => None,
+                        };
                         row.outcome = None;
                     }
                     self.rows.set(rows);
@@ -314,18 +321,30 @@ impl Bulk {
     /// Put the applied rows of `rows` in the session's activity log.
     fn record(self, app: App, rows: &[Row]) {
         let at = self.keys.get_untracked().join(".");
-        let typed = |value: &Option<Value>| value.as_ref().map(|v| shown(Some(v)));
+        let home = crate::refs::home(app);
+        let home = home
+            .as_ref()
+            .map(|(project, database)| Home { project, database });
+        let typed = |value: &Option<Value>| {
+            value
+                .as_ref()
+                .map(|v| format!("{} {}", v.kind().name(), value_text_from(v, home)))
+        };
         let docs = rows
             .iter()
             .filter(|row| matches!(row.outcome, Some(Outcome::Applied(_))))
             .map(|row| Touched {
                 path: row.path.clone(),
-                lines: match &row.verdict {
-                    Some(Verdict::Write { before, after }) => vec![Line {
+                lines: match (&row.verdict, &row.held) {
+                    (Some(Verdict::Write { before, after }), _) => vec![Line {
                         at: at.clone(),
                         before: typed(before),
                         after: typed(after),
                     }],
+                    // A delete: every value the document held, so the log says what was lost.
+                    (Some(Verdict::Delete), Some(held)) => {
+                        app.lines(held, &ef_value::Fields::new())
+                    }
                     _ => Vec::new(),
                 },
             })
@@ -406,6 +425,7 @@ fn row(doc: &Doc) -> Row {
         base: None,
         verdict: None,
         outcome: None,
+        held: None,
     }
 }
 
@@ -612,7 +632,9 @@ fn Rows(bulk: Bulk) -> impl IntoView {
 #[component]
 fn Review(bulk: Bulk) -> impl IntoView {
     let app = expect_context::<App>();
-    let matches = move || bulk.included() != 0 && bulk.typed.with(|t| *t == bulk.phrase());
+    let matches = move || {
+        bulk.included() != 0 && (!app.must_type() || bulk.typed.with(|t| *t == bulk.phrase()))
+    };
     let deleting = move || bulk.kind.get() == Kind::Delete;
     view! {
         <p class="dlg-note" id="bulk-summary">
@@ -631,7 +653,7 @@ fn Review(bulk: Bulk) -> impl IntoView {
             }}
         </p>
         <Rows bulk />
-        <Show when=move || bulk.included() != 0>
+        <Show when=move || bulk.included() != 0 && app.must_type()>
             <div class="addf">
                 <label>{move || format!("Type \"{}\" to continue.", bulk.phrase())}
                     <input id="bulk-confirm" class="mono" autocomplete="off"

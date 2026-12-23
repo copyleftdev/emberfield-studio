@@ -1,6 +1,7 @@
 //! A document draft: the fields as loaded, a copy being edited, and what differs between them.
 //! Nothing here talks to a server; a draft becomes a write only when it is committed.
 
+use crate::display::Home;
 use ef_value::{Fields, Value};
 
 /// One step from a value to a value inside it.
@@ -93,6 +94,57 @@ pub enum AddError {
     Taken,
     /// The place to add to is not the document, a map or an array.
     NotAContainer,
+    /// Firestore keeps the name for itself: see [`reserved_name`].
+    Reserved,
+}
+
+/// Whether Firestore keeps `name` for itself. [P] Firestore, "Usage and limits": a field name
+/// must not match `__.*__`. A name that only starts with two underscores is allowed.
+#[must_use]
+pub fn reserved_name(name: &str) -> bool {
+    name.len() >= 4 && name.starts_with("__") && name.ends_with("__")
+}
+
+/// Read a document typed as its Firestore value (what the typed source shows): a `mapValue`
+/// whose `fields` are the document's fields. The words of the error are for the person typing.
+///
+/// # Errors
+/// The text is not JSON, is not a well-formed map value, or names a top-level field Firestore
+/// does not allow.
+pub fn from_source(text: &str) -> Result<Fields, String> {
+    let fields = match ef_value::decode_str(text) {
+        Ok(Value::Map(fields)) => fields,
+        Ok(other) => {
+            return Err(format!(
+                "A document is a map of fields: the source must be a mapValue, not {}.",
+                other.kind().name().to_lowercase()
+            ));
+        }
+        Err(error) => return Err(format!("This is not a Firestore value: {error}.")),
+    };
+    // The walk over nested maps uses its own stack: no recursion.
+    let mut stack: Vec<&Fields> = vec![&fields];
+    while let Some(map) = stack.pop() {
+        for (name, value) in map {
+            if name.is_empty() {
+                return Err("A field has an empty name.".to_owned());
+            }
+            if reserved_name(name) {
+                return Err(format!(
+                    "Firestore keeps names that start and end with __ for itself: {name}."
+                ));
+            }
+            match value {
+                Value::Map(inner) => stack.push(inner),
+                Value::Array(items) => stack.extend(items.iter().filter_map(|item| match item {
+                    Value::Map(inner) => Some(inner),
+                    _ => None,
+                })),
+                _ => {}
+            }
+        }
+    }
+    Ok(fields)
 }
 
 /// Add a value: a top-level field when `parent` is empty, a key of the map at `parent`, or one
@@ -121,6 +173,9 @@ pub fn add_at(
     };
     if name.is_empty() {
         return Err(AddError::NoName);
+    }
+    if reserved_name(name) {
+        return Err(AddError::Reserved);
     }
     if into.contains_key(name) {
         return Err(AddError::Taken);
@@ -287,6 +342,7 @@ fn leaves(root: &Value) -> std::collections::BTreeMap<String, String> {
             Value::Map(fields) if !fields.is_empty() => {
                 for (name, inner) in fields {
                     let dot = if at.is_empty() { "" } else { "." };
+                    let name = ef_value::segment_text(name);
                     stack.push((format!("{at}{dot}{name}"), inner));
                 }
             }
@@ -357,11 +413,11 @@ pub struct Compared {
     pub both: bool,
 }
 
-fn typed(value: &Value) -> String {
+fn typed(value: &Value, home: Option<Home<'_>>) -> String {
     format!(
         "{} {}",
         value.kind().name(),
-        crate::display::value_text(value)
+        crate::display::value_text_from(value, home)
     )
 }
 
@@ -386,12 +442,28 @@ fn overlaps(a: &[String], b: &[String]) -> bool {
 /// the version the draft was made from. In path order.
 #[must_use]
 pub fn compare(base: &Fields, draft: &Fields, newer: &Fields) -> Vec<Compared> {
+    compare_from(base, draft, newer, None)
+}
+
+/// [`compare`] for a reader in `home`: a reference into another database names it.
+#[must_use]
+pub fn compare_from(
+    base: &Fields,
+    draft: &Fields,
+    newer: &Fields,
+    home: Option<Home<'_>>,
+) -> Vec<Compared> {
     let mine = writes(base, draft);
     let theirs = writes(base, newer);
+    let typed = |value: &Value| typed(value, home);
     let shown = |write: &FieldWrite| write.value.as_ref().map(typed);
     let row =
         |path: &[String], mine: Option<&FieldWrite>, theirs: Option<&FieldWrite>, both| Compared {
-            at: path.join("."),
+            at: path
+                .iter()
+                .map(|key| ef_value::segment_text(key))
+                .collect::<Vec<_>>()
+                .join("."),
             base: at_keys(base, path).map(typed),
             mine: mine.map(shown),
             theirs: theirs.map(shown),
@@ -661,5 +733,55 @@ mod tests {
             .filter(|c| c.both)
             .count();
         assert_eq!(clashes, 2);
+    }
+
+    #[test]
+    fn a_name_wrapped_in_double_underscores_is_reserved_and_cannot_be_added() {
+        for (name, reserved) in [
+            ("__name__", true),
+            ("____", true),
+            ("__x__", true),
+            ("__almost", false),
+            ("almost__", false),
+            ("___", false),
+            ("_x_", false),
+            ("", false),
+        ] {
+            assert_eq!(reserved_name(name), reserved, "{name}");
+        }
+        let mut fields = Fields::new();
+        assert_eq!(
+            add_at(&mut fields, &[], "__x__", Value::Null),
+            Err(AddError::Reserved)
+        );
+        assert_eq!(add_at(&mut fields, &[], "__x", Value::Null), Ok(()));
+    }
+
+    #[test]
+    fn typed_source_reads_back_to_the_same_fields_and_refuses_what_is_not_a_document() {
+        let mut inner = Fields::new();
+        drop(inner.insert("n".to_owned(), Value::Integer(1)));
+        let mut fields = Fields::new();
+        drop(fields.insert("a.b".to_owned(), Value::Map(inner)));
+        drop(fields.insert("x".to_owned(), Value::Double(f64::NAN)));
+        let text = ef_value::encode_pretty(&Value::Map(fields.clone()));
+        let back = from_source(&text).unwrap();
+        assert!(writes(&fields, &back).is_empty());
+
+        assert!(
+            from_source("{")
+                .unwrap_err()
+                .contains("not a Firestore value")
+        );
+        assert!(
+            from_source(r#"{"stringValue":"x"}"#)
+                .unwrap_err()
+                .contains("mapValue")
+        );
+        let reserved =
+            r#"{"mapValue":{"fields":{"a":{"mapValue":{"fields":{"__x__":{"nullValue":null}}}}}}}"#;
+        assert!(from_source(reserved).unwrap_err().contains("__x__"));
+        let unnamed = r#"{"mapValue":{"fields":{"":{"nullValue":null}}}}"#;
+        assert!(from_source(unnamed).unwrap_err().contains("empty name"));
     }
 }

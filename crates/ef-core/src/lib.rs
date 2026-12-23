@@ -11,4 +11,5 @@ pub mod draft;
 pub mod entry;
 pub mod index;
 pub mod inspect;
+pub mod links;
 pub mod sdk;

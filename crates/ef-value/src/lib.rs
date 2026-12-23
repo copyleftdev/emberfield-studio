@@ -20,7 +20,7 @@ mod wire;
 use std::collections::BTreeMap;
 
 pub use order::compare;
-pub use path::{FieldPath, PathError};
+pub use path::{FieldPath, PathError, segment_text};
 pub use time::{TimeError, Timestamp};
 pub use wire::{
     WireError, decode, decode_fields, decode_str, encode, encode_fields, encode_pretty,

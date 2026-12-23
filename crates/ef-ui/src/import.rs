@@ -391,7 +391,10 @@ pub(crate) fn SavedItem(item: SavedConnection, #[prop(optional)] switching: bool
             </Show>
             <button class="iconbtn" aria-label=format!("Remove {} / {}", to_remove.project, to_remove.database)
                 title="Remove from this list"
-                on:click=move |_| app.send(Request::RemoveConnection { item: to_remove.clone() })>
+                on:click=move |_| {
+                    app.send(Request::RemoveConnection { item: to_remove.clone() });
+                    app.say("Removed from this list. Import projects… brings it back.");
+                }>
                 {icon(Icon::Close)}
             </button>
         </li>

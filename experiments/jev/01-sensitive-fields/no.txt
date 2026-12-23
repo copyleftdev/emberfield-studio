@@ -1,0 +1,1 @@
+The field is anything else: an opaque internal record ID, an amount, currency, status, count, timestamp, flag, product attribute, URL of an API resource, configuration, or a field whose name alone does not settle it.

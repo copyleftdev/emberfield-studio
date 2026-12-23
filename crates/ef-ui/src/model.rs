@@ -68,7 +68,7 @@ struct Slot {
 const QUERY_SLOT: usize = 0;
 
 /// The default number of documents a query with no `LIMIT` loads. [P] spec §07: "Default limit 50".
-pub const DEFAULT_LIMIT: i32 = 50;
+pub const DEFAULT_LIMIT: i32 = ef_api::DEFAULT_LIMIT;
 
 /// One loaded document.
 #[derive(Debug, Clone, PartialEq)]
@@ -269,6 +269,9 @@ pub struct App {
     pub page_error: RwSignal<Option<ApiError>>,
     /// The selected row.
     pub selected: RwSignal<Option<usize>>,
+    /// The missing documents found in a collection, by "Missing parents…": the collection and
+    /// their paths. Kept until another collection is looked through.
+    pub missing: RwSignal<Option<(String, Vec<String>)>>,
     /// The number of the latest scan; an answer to an older one is dropped.
     run: RwSignal<u64>,
     /// Which part of the workbench is in front.
@@ -287,6 +290,9 @@ pub struct App {
     pub nav_open: RwSignal<bool>,
     /// Whether Google refused to list this database's indexes.
     pub indexes_denied: RwSignal<bool>,
+    /// Counts the times the workspace was emptied, so that connecting again to the same
+    /// database is still seen as a new connection.
+    pub session: RwSignal<u32>,
     /// A short confirmation to show for a moment.
     pub toast: RwSignal<Option<String>>,
     /// The query runs of this session, newest first.
@@ -344,15 +350,17 @@ impl App {
             busy: RwSignal::new(false),
             page_error: RwSignal::new(None),
             selected: RwSignal::new(None),
+            missing: RwSignal::new(None),
             run: RwSignal::new(0),
             region: RwSignal::new(Region::Explorer),
             draft: RwSignal::new(Draft::default()),
             ran: RwSignal::new(Draft::default()),
             find: RwSignal::new(String::new()),
             checked: RwSignal::new(BTreeSet::new()),
-            inspector: RwSignal::new(true),
+            inspector: RwSignal::new(!inspector_floats()),
             nav_open: RwSignal::new(false),
             indexes_denied: RwSignal::new(false),
+            session: RwSignal::new(0),
             toast: RwSignal::new(None),
             activity: RwSignal::new(Vec::new()),
             saved: RwSignal::new(Vec::new()),
@@ -404,6 +412,10 @@ impl App {
 
     /// Connect to an emulator. The root lists collections whenever a connection appears.
     pub fn connect_emulator(self, host: String, project: String, database: String) {
+        // From the switcher there is a connection already: what it loaded goes first.
+        if self.connected() {
+            self.reset_workspace();
+        }
         self.connecting.set(true);
         leptos::task::spawn_local(async move {
             let request = Request::ConnectEmulator {
@@ -460,8 +472,10 @@ impl App {
 
     /// Forget everything loaded through the connection.
     fn reset_workspace(self) {
+        self.missing.set(None);
         self.live.stop();
         self.live.clear_marks();
+        self.session.update(|n| *n = n.wrapping_add(1));
         self.collections.set(Vec::new());
         self.sql.set(String::new());
         self.current.set(None);
@@ -730,6 +744,7 @@ impl App {
     /// Show a collection in the explorer: in its tab if it has one, else in a new tab, loading
     /// its first documents.
     pub fn open_collection(self, collection: String) {
+        self.nav_open.set(false);
         let existing = self
             .tabs()
             .into_iter()
@@ -783,6 +798,31 @@ impl App {
     #[must_use]
     pub fn stale(self) -> bool {
         self.draft.with(|draft| self.ran.with(|ran| draft != ran))
+    }
+
+    /// The saved preferences, tracked.
+    #[must_use]
+    pub fn prefs(self) -> ef_api::Prefs {
+        self.status
+            .with(|s| s.as_ref().map(|s| s.prefs).unwrap_or_default())
+    }
+
+    /// The limit put on a query that names none, as it is set now.
+    #[must_use]
+    pub fn default_limit(self) -> i32 {
+        self.status
+            .with_untracked(|s| s.as_ref().map_or(DEFAULT_LIMIT, |s| s.prefs.default_limit))
+    }
+
+    /// Whether a delete must be confirmed by typing: always on a Google Cloud connection, and
+    /// on an emulator unless the person turned it off.
+    #[must_use]
+    pub fn must_type(self) -> bool {
+        self.status.with(|s| {
+            s.as_ref().is_none_or(|s| {
+                s.prefs.typed_confirm || s.connection.as_ref().is_none_or(|c| c.account.is_some())
+            })
+        })
     }
 
     /// Whether this connection may write.
@@ -895,7 +935,7 @@ impl App {
         leptos::task::spawn_local(async move {
             let request = Request::RunQuery {
                 sql,
-                default_limit: DEFAULT_LIMIT,
+                default_limit: self.default_limit(),
                 after,
             };
             let response = crate::bridge::call(&request).await;
@@ -957,4 +997,16 @@ pub fn failure_title(kind: ErrorKind) -> &'static str {
         ErrorKind::IndexRequired => "Index required.",
         ErrorKind::Other => "Request failed.",
     }
+}
+
+/// Whether the window is narrow enough that the inspector floats over the results instead of
+/// sitting beside them. [B] The width is the one `workbench.css` switches layout at
+/// (`max-width:1024px`); there the inspector starts closed, so it does not cover the rows.
+fn inspector_floats() -> bool {
+    const FLOATS_BELOW_PX: f64 = 1024.0;
+    leptos::prelude::window()
+        .inner_width()
+        .ok()
+        .and_then(|width| width.as_f64())
+        .is_some_and(|width| width <= FLOATS_BELOW_PX)
 }

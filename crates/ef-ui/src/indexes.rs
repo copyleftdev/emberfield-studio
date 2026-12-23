@@ -36,23 +36,94 @@ fn scope_words(scope: &str) -> &str {
     }
 }
 
-fn row(index: IndexInfo) -> impl IntoView {
+/// How one field is indexed, in words: the dimension of a vector is part of its definition.
+fn field_words(field: &ef_api::IndexField) -> String {
+    match field.dimension {
+        Some(dimension) => format!("vector, {dimension} dimensions"),
+        None => mode_words(&field.mode).to_owned(),
+    }
+}
+
+/// The index as an entry of `firestore.indexes.json`, the file the Firebase CLI deploys.
+fn definition(index: &IndexInfo) -> String {
+    let fields: Vec<String> = index
+        .fields
+        .iter()
+        .map(|field| {
+            let path = serde_json::Value::String(field.path.clone());
+            match (field.dimension, field.mode.as_str()) {
+                (Some(dimension), _) => format!(
+                    "    {{ \"fieldPath\": {path}, \"vectorConfig\": {{ \"dimension\": {dimension}, \"flat\": {{}} }} }}"
+                ),
+                (None, "CONTAINS") => {
+                    format!("    {{ \"fieldPath\": {path}, \"arrayConfig\": \"CONTAINS\" }}")
+                }
+                (None, mode) => format!("    {{ \"fieldPath\": {path}, \"order\": \"{mode}\" }}"),
+            }
+        })
+        .collect();
+    format!(
+        "{{\n  \"collectionGroup\": {},\n  \"queryScope\": \"{}\",\n  \"fields\": [\n{}\n  ]\n}}",
+        serde_json::Value::String(index.collection.clone()),
+        index.scope,
+        fields.join(",\n")
+    )
+}
+
+/// Everything a row shows, in lower case: what the filter looks through.
+fn haystack(index: &IndexInfo) -> String {
+    let mut text = format!(
+        "{} {} {}",
+        index.collection,
+        scope_words(&index.scope),
+        state_words(&index.state).1
+    );
+    for field in &index.fields {
+        text.push(' ');
+        text.push_str(&field.path);
+        text.push(' ');
+        text.push_str(&field_words(field));
+    }
+    text.to_lowercase()
+}
+
+fn row(app: App, index: IndexInfo) -> impl IntoView {
     let (class, state) = state_words(&index.state);
     let state = state.to_owned();
+    let json = definition(&index);
+    let label = format!("Copy the definition of the index on {}", index.collection);
     view! {
         <tr>
-            <td class="nm mono">{index.collection}</td>
+            <td class="nm mono">{ef_core::display::name_shown(&index.collection)}</td>
             <td>{scope_words(&index.scope).to_owned()}</td>
             <td>
-                {index.fields.into_iter().map(|field| view! {
+                {index.fields.iter().map(|field| view! {
                     <span class="chip idx-field">
-                        <span class="mono">{field.path}</span> " " {mode_words(&field.mode).to_owned()}
+                        <span class="mono">{ef_core::display::name_shown(&field.path)}</span> " " {field_words(field)}
                     </span>
                 }).collect_view()}
             </td>
             <td><span class=class>{state}</span></td>
+            <td>
+                <button class="btn quiet small idx-copy" aria-label=label
+                    title="Copy as an entry of firestore.indexes.json"
+                    on:click=move |_| {
+                        crate::bridge::copy_text(&json);
+                        app.say("Index definition copied as firestore.indexes.json");
+                    }>
+                    {icon(Icon::Copy)} "Copy"
+                </button>
+            </td>
         </tr>
     }
+}
+
+/// What the rows are ordered by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    Collection,
+    Scope,
+    State,
 }
 
 /// One line about what was read.
@@ -99,6 +170,53 @@ fn problem(list: RwSignal<Option<Result<IndexList, ApiError>>>) -> impl IntoView
     }
 }
 
+/// The indexes the filter leaves, in the chosen order.
+fn listed(list: Option<&Result<IndexList, ApiError>>, find: &str, by: By) -> Vec<IndexInfo> {
+    let needle = find.trim().to_lowercase();
+    let mut rows = match list {
+        Some(Ok(found)) => found
+            .indexes
+            .iter()
+            .filter(|index| needle.is_empty() || haystack(index).contains(&needle))
+            .cloned()
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    // A stable sort: within one collection, scope or state the server's order stays.
+    match by {
+        By::Collection => rows.sort_by(|a, b| a.collection.cmp(&b.collection)),
+        By::Scope => rows.sort_by(|a, b| a.scope.cmp(&b.scope)),
+        By::State => rows.sort_by(|a, b| a.state.cmp(&b.state)),
+    }
+    rows
+}
+
+/// The table of indexes; a click on a heading orders by it.
+#[component]
+fn Table(rows: Signal<Vec<IndexInfo>>, by: RwSignal<By>) -> impl IntoView {
+    let app = expect_context::<App>();
+    let head = move |this: By, label: &'static str| {
+        view! {
+            <th aria-sort=move || if by.get() == this { "ascending" } else { "none" }>
+                <button class="sortbtn" class:on=move || by.get() == this
+                    on:click=move |_| by.set(this)>{label}</button>
+            </th>
+        }
+    };
+    view! {
+        <table class="ed-compare" id="idx-table">
+            <thead><tr>
+                {head(By::Collection, "Collection")}
+                {head(By::Scope, "Scope")}
+                <th>"Fields, in index order"</th>
+                {head(By::State, "State")}
+                <th><span class="sr-only">"Actions"</span></th>
+            </tr></thead>
+            <tbody>{move || rows.get().into_iter().map(|index| row(app, index)).collect_view()}</tbody>
+        </table>
+    }
+}
+
 /// The Indexes page.
 #[component]
 pub(crate) fn Indexes() -> impl IntoView {
@@ -116,16 +234,12 @@ pub(crate) fn Indexes() -> impl IntoView {
         });
     };
     load();
-    let shown = move || {
-        let find = find.get();
+    let by = RwSignal::new(By::Collection);
+    let shown = move || list.with(|l| listed(l.as_ref(), &find.get(), by.get()));
+    let all = move || {
         list.with(|l| match l {
-            Some(Ok(found)) => found
-                .indexes
-                .iter()
-                .filter(|i| i.collection.contains(find.trim()))
-                .cloned()
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
+            Some(Ok(found)) => found.indexes.len(),
+            _ => 0,
         })
     };
     let kept = move || list.with(|l| matches!(l, Some(Ok(found)) if found.kept));
@@ -147,7 +261,7 @@ pub(crate) fn Indexes() -> impl IntoView {
             </p>
             {problem(list)}
             <div class="act-tools">
-                <input id="idx-find" aria-label="Filter by collection" placeholder="Filter by collection"
+                <input id="idx-find" aria-label="Filter indexes" placeholder="Filter by collection, field, scope or state"
                     autocomplete="off" prop:value=move || find.get()
                     on:input=move |ev| find.set(event_target_value(&ev)) />
                 <button id="idx-refresh" class="btn small" on:click=move |_| load()>
@@ -155,11 +269,16 @@ pub(crate) fn Indexes() -> impl IntoView {
                 </button>
             </div>
             <p class="side-note" id="idx-note">{note}</p>
+            <Show when=move || kept() && all() != 0 && !find.with(|f| f.trim().is_empty())>
+                <p class="side-note" id="idx-shown">
+                    {move || match shown().len() {
+                        0 => format!("None of the {} indexes matches the filter.", all()),
+                        n => format!("{n} of {} shown.", all()),
+                    }}
+                </p>
+            </Show>
             <Show when=move || kept() && !shown().is_empty()>
-                <table class="ed-compare" id="idx-table">
-                    <thead><tr><th>"Collection"</th><th>"Scope"</th><th>"Fields, in index order"</th><th>"State"</th></tr></thead>
-                    <tbody>{move || shown().into_iter().map(row).collect_view()}</tbody>
-                </table>
+                <Table rows=Signal::derive(shown) by />
             </Show>
         </div>
     }

@@ -33,7 +33,9 @@ pub enum Failure {
 }
 
 impl Failure {
-    /// Whether a write that failed this way may still have been applied.
+    /// Whether a write that failed this way may still have been applied. Every kind that is not
+    /// the server refusing the write: that includes [`Self::Other`], which is what a connection
+    /// that breaks mid-call is reported as.
     #[must_use]
     pub const fn outcome_unknown(self) -> bool {
         matches!(

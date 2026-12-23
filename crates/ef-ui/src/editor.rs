@@ -296,17 +296,59 @@ fn Head(count: Memo<usize>, deleting: RwSignal<u32>) -> impl IntoView {
     }
 }
 
-/// The document on screen as a Firestore value, every type explicit.
+/// The document on screen as a Firestore value, every type explicit. In a draft the text can be
+/// changed and put back into the draft: one undo step, reviewed and committed like any edit.
 #[component]
 fn Source() -> impl IntoView {
     let app = expect_context::<App>();
-    let text = move || {
+    let current = move || {
         app.editor.with(|e| {
             e.as_ref()
                 .map(|doc| ef_value::encode_pretty(&Value::Map(shown(doc).clone())))
+                .unwrap_or_default()
         })
     };
-    view! { <pre class="src" tabindex="0" aria-label="Typed source">{text}</pre> }
+    let drafting = move || {
+        app.editor
+            .with(|e| e.as_ref().is_some_and(|doc| doc.draft.is_some()))
+    };
+    let text = RwSignal::new(String::new());
+    let problem = RwSignal::new(None::<String>);
+    // The box follows the draft: an edit made in the field table, an undo, a new document.
+    let _follow = Effect::new(move |_| {
+        text.set(current());
+        problem.set(None);
+    });
+    let edited = move || text.with(|text| *text != current());
+    let apply = move |_| match ef_core::draft::from_source(&text.get_untracked()) {
+        Ok(fields) => {
+            problem.set(None);
+            app.edit_draft(|draft| *draft = fields);
+            // Show the text as the draft now prints it, whatever spacing was typed.
+            text.set(current());
+        }
+        Err(why) => problem.set(Some(why)),
+    };
+    view! {
+        <Show when=drafting
+            fallback=move || view! { <pre class="src" tabindex="0" aria-label="Typed source">{current}</pre> }>
+            <div class="src-edit">
+                <p class="side-note">
+                    "Every value is written with its Firestore type. Apply puts this text into the draft; nothing is written until you review and commit."
+                </p>
+                <textarea id="source-text" class="src" spellcheck="false" autocomplete="off"
+                    aria-label="Typed source" prop:value=move || text.get()
+                    on:input=move |ev| text.set(event_target_value(&ev))></textarea>
+                {move || problem.get().map(|why| view! { <p class="err-text" role="alert">{why}</p> })}
+                <div class="src-actions">
+                    <button id="source-apply" class="btn primary small" disabled=move || !edited()
+                        on:click=apply>"Apply to draft"</button>
+                    <button id="source-reset" class="btn small" disabled=move || !edited()
+                        on:click=move |_| { text.set(current()); problem.set(None); }>"Reset"</button>
+                </div>
+            </div>
+        </Show>
+    }
 }
 
 /// What the draft would write, value by value.

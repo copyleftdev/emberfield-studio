@@ -1,0 +1,6 @@
+labellers: 300 fields, agree on 298 (99.3%), kappa 0.968
+scored on the 298 agreed fields, 35 of them sensitive
+rule: errors 16 (false alarms 5, missed 11, unanswered 0) precision 0.828 recall 0.686 F1 0.750
+jev : errors 15 (false alarms 10, missed 5, unanswered 0) precision 0.750 recall 0.857 F1 0.800
+differ on 21: only Jev right 11, only the rule right 10; exact McNemar p = 1.0000
+G1 better: FAIL   G2 no less safe: PASS

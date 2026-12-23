@@ -103,7 +103,7 @@ impl Client {
             .send(first)
             .await
             .map_err(|_| Error::Connect("the listener could not be started".to_owned()))?;
-        let request = self.request(ReceiverStream::new(requests)).await?;
+        let request = self.headed(ReceiverStream::new(requests)).await?;
         let inbound = self.grpc.listen(request).await?.into_inner();
         Ok(Listener {
             inbound,

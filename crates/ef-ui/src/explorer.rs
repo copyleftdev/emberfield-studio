@@ -4,7 +4,7 @@
 use crate::bridge;
 use crate::filter::FilterDialog;
 use crate::icons::{Icon, icon};
-use crate::model::{App, Clause, DEFAULT_LIMIT, Region, failure_title};
+use crate::model::{App, Clause, Region, failure_title};
 use crate::results::{Results, visible_rows};
 use ef_core::display::value_text;
 use ef_query::Op;
@@ -36,6 +36,7 @@ pub(crate) fn Explorer() -> impl IntoView {
             <Results explorer=true />
         </Show>
         <FilterDialog />
+        <crate::missing::MissingDialog />
     }
 }
 
@@ -215,14 +216,30 @@ fn value_class(value: &Value) -> &'static str {
     }
 }
 
+/// A filter's value as the chip shows it: the items of a list, not their count.
+fn clause_value(value: &Value) -> String {
+    match value {
+        Value::Array(items) => items.iter().map(value_text).collect::<Vec<_>>().join(", "),
+        other => value_text(other),
+    }
+}
+
+/// The type the chip names: for a list, the type of its items.
+fn clause_kind(value: &Value) -> &'static str {
+    match value {
+        Value::Array(items) => items.first().map_or("list", |item| item.kind().name()),
+        other => other.kind().name(),
+    }
+}
+
 fn clause_chip(app: App, index: usize, clause: &Clause) -> impl IntoView + use<> {
     let label = format!("Remove filter on {}", clause.field);
     view! {
         <span class="clause">
             <span class="f">{clause.field.clone()}</span>
             <span class="op">{op_text(clause.op)}</span>
-            <span class=value_class(&clause.value)>{value_text(&clause.value)}</span>
-            <em>{clause.value.kind().name()}</em>
+            <span class=value_class(&clause.value)>{clause_value(&clause.value)}</span>
+            <em>{clause_kind(&clause.value)}</em>
             <button aria-label=label on:click=move |_| app.draft.update(|draft| {
                 if index < draft.clauses.len() {
                     drop(draft.clauses.remove(index));
@@ -266,9 +283,15 @@ fn Toolbar() -> impl IntoView {
                 disabled=move || app.loaded.with(Option::is_none)>
                 {icon(Icon::Filter)} "Add filter"
             </button>
+            <button id="missing-open" class="btn quiet"
+                title="Find parents that were never written but have documents below them"
+                on:click=move |_| bridge::open_dialog(crate::missing::DIALOG)
+                disabled=move || app.current.with(Option::is_none)>
+                "Missing parents…"
+            </button>
             <div class="spacer"></div>
-            <span class="chip" title="The default limit. Query Studio can set another.">
-                {format!("limit {DEFAULT_LIMIT}")}
+            <span class="chip" title="The default limit, from Settings. A query that names a limit uses its own.">
+                {move || format!("limit {}", app.prefs().default_limit)}
             </span>
             <button class="btn icon" aria-label="Refresh snapshot" title="Run the last query again"
                 disabled=move || app.busy.get()

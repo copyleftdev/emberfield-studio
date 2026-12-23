@@ -5,7 +5,8 @@
 use crate::bridge;
 use crate::doc::EditorDoc;
 use crate::model::App;
-use ef_core::draft::{Compared, compare};
+use ef_core::display::Home;
+use ef_core::draft::{Compared, compare_from};
 use leptos::prelude::*;
 
 pub(crate) const REVIEW: &str = "review-dialog";
@@ -20,12 +21,16 @@ fn cell(text: Option<String>, absent: &'static str) -> impl IntoView + use<> {
 
 /// One line per value the draft writes: where, what is there now, what it becomes.
 pub(crate) fn write_rows(app: App) -> impl IntoView {
+    let home = crate::refs::home(app);
+    let home = home
+        .as_ref()
+        .map(|(project, database)| Home { project, database });
     let found = app.editor.with(|e| {
         e.as_ref()
             .and_then(|doc| {
                 doc.draft
                     .as_ref()
-                    .map(|draft| compare(&doc.base, draft, &doc.base))
+                    .map(|draft| compare_from(&doc.base, draft, &doc.base, home))
             })
             .unwrap_or_default()
     });
@@ -54,11 +59,15 @@ fn did(what: Option<Option<String>>) -> impl IntoView + use<> {
 }
 
 fn compared(app: App) -> Vec<Compared> {
+    let home = crate::refs::home(app);
+    let home = home
+        .as_ref()
+        .map(|(project, database)| Home { project, database });
     app.editor
         .with(|e| {
             let doc = e.as_ref()?;
             let newer = doc.conflict.as_ref()?.fields.as_ref()?;
-            Some(compare(&doc.base, doc.draft.as_ref()?, newer))
+            Some(compare_from(&doc.base, doc.draft.as_ref()?, newer, home))
         })
         .unwrap_or_default()
 }

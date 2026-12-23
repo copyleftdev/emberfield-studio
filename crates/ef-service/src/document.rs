@@ -28,26 +28,20 @@ fn write_error(error: &ef_gcp::Error) -> Response {
             ErrorKind::Conflict,
             "There is already a document at this path. Nothing was written.",
         ),
-        ef_gcp::Error::Status {
-            failure: Failure::DeadlineExceeded | Failure::Unavailable | Failure::Cancelled,
-            ..
-        } => Response::error(
+        ef_gcp::Error::Status { failure, .. } if failure.outcome_unknown() => Response::error(
             ErrorKind::OutcomeUnknown,
-            "The server did not answer in time. The write may or may not have been applied: \
+            "No answer came back from the server. The write may or may not have been applied: \
              reload the document to see.",
         ),
         other => gcp_error(other),
     }
 }
 
+/// Whether a write that failed this way may still have been applied. Anything that is not a
+/// refusal by the server counts: a deadline, an unreachable service, and also a connection
+/// that broke after the request left, which arrives as a status of no particular kind.
 fn outcome_unknown(error: &ef_gcp::Error) -> bool {
-    matches!(
-        error,
-        ef_gcp::Error::Status {
-            failure: Failure::DeadlineExceeded | Failure::Unavailable | Failure::Cancelled,
-            ..
-        }
-    )
+    matches!(error, ef_gcp::Error::Status { failure, .. } if failure.outcome_unknown())
 }
 
 fn invalid(message: impl Into<String>) -> Response {
@@ -165,7 +159,7 @@ impl Service {
             Ok(outcomes) => Response::Bulk(outcomes.into_iter().map(bulk_result).collect()),
             Err(error) if outcome_unknown(&error) => Response::error(
                 ErrorKind::OutcomeUnknown,
-                "The server did not answer in time. Any of these writes may or may not have \
+                "No answer came back from the server. Any of these writes may or may not have \
                  been applied.",
             ),
             Err(error) => gcp_error(&error),
@@ -279,7 +273,8 @@ impl Service {
             .ok_or_else(|| api_error(ErrorKind::NotConnected, "Not connected."))?;
         let at = &live.connection;
         Ok(format!(
-            "draft:{}/{}/{}/{}",
+            "{}{}/{}/{}/{}",
+            crate::local::DRAFT_PREFIX,
             at.endpoint,
             at.project,
             at.database,

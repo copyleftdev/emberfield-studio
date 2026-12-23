@@ -555,6 +555,205 @@ Not proven:
   editor prepended instead of replacing) and passed on every run after; the check now
   reports what held the focus if it happens again.
 
+### The sample database: built 2026-12-23
+
+There is no published large sample database for Firestore (searched 2026-12-23: codelab
+data is tiny, TheLook is relational, MongoDB's samples carry none of Firestore's own types).
+So `crates/ef-seed` generates one: Ember Supply Co., a made-up company, 142,178 documents,
+the same on every run. `docs/sample-data.md` is its catalogue, generated from the code.
+
+- Business data with realistic skew, references, soft deletes, sparse columns, subcollections
+  four levels deep, and two collection groups that span different parents.
+- `query_lab`: a flat collection plus 24 queries whose answers the generator works out by
+  itself from Firestore's documented rules [P], never from a server.
+- Edge families: every value type at its extremes, names and IDs that need quoting, one field
+  with twelve types, documents near the size limits, fieldless documents and missing parents.
+- It writes to emulators only: `ef-seed` refuses a host that is not this machine and a project
+  not named `demo-…`, and `Client::put_documents` refuses any connection but an emulator.
+- `make sample-emulator`, `make sample` (about five seconds), `make sample-catalogue`.
+
+Proven:
+- `make check`: 100 tests. New: two builds are identical and no path repeats; the catalogue in
+  `docs/` is current; on the emulator, all 24 known answers match what the app's client gets;
+  all 482 edge documents read back field for field; awkward collection and field names can be
+  queried and the printed SQL reads back as the same query.
+- In the browser, all 26 root collections of the full database open in the Explorer (each
+  under 300 ms except `edge_large`), and every awkward document ID opens in the inspector.
+
+Found by it, not fixed yet:
+1. A reference into another database or project is shown as a bare path, as if it were local.
+2. Control and direction-override characters are shown raw: a right-to-left override in a
+   string reverses the text after it in the cell.
+3. Documents whose parent was never written cannot be reached from the Explorer; the console
+   lists such parents (`show_missing`).
+4. A document with 4,000 fields makes the grid draw 4,007 columns (about 85,000 elements, two
+   seconds). The grid needs a column limit.
+5. The inspector puts a whole 1 MB string into the page. Long values need cutting short.
+6. Leading, trailing and tab characters in field names and IDs are invisible.
+7. Known before: the tree walk does not find fieldless documents.
+
+Walk of the other regions on the full database (2026-12-23, in the browser):
+
+- Query Studio: 16 varied queries (ordering, projections, aggregates, collection groups,
+  subcollection paths, awkward names, OR groups, vectors) returned the right rows; paging
+  forward three pages and back, run details, recent runs, SDK export (filters, OR, aggregates,
+  collection groups, NaN) and the invalid-query state (Run disabled, "Edited since this run")
+  all behaved. Saved queries: save, replace with a warning, empty and overlong names refused,
+  open, run, delete. Activity after a 40-document bulk edit and a 40-document bulk delete.
+- Fixed: connecting again to the database already open (through the switcher) left the
+  collection list empty until "Refresh collections". The connection effect now counts
+  sessions.
+
+Found, not fixed:
+8. A result of 5,000 rows takes about five seconds to draw: the grid draws every row.
+9. Deleting a saved query asks nothing and cannot be undone.
+10. A bulk delete is logged as paths only ("0 values"): what the documents held is not kept,
+    and "Open" is offered on documents that are gone.
+11. Activity search matches paths only, not the kind of change, field names or values.
+12. SDK export writes JavaScript only, and nothing for a query with chosen fields.
+13. Queries the server will refuse (two `!=`, an empty `IN`, two `ARRAY_CONTAINS`) are sent
+    and come back as the server's raw message; the editor could say so first.
+14. Indexes could not be walked on the sample database: the emulator keeps none. The
+    stand-in now serves 26 made for this data (`SAMPLE_INDEXES` in `ef-web`).
+15. Settings holds Appearance and Connection only.
+
+#### The full walk: 2026-12-23
+
+Every region was then walked on the full database. Fixed on the way, each proven on the
+emulator:
+
+- Reconnecting to the database already open left the collection list empty.
+- Editing a multi-line string flattened it to one line and committed that. The value box is
+  now a text area: Enter applies, Shift+Enter adds a line.
+- A field named like `__x__` could be added in the editor; the server then refused the whole
+  commit. The editor refuses the name first. The bulk dialog refused every name starting
+  with `__`, which is stricter than Firestore's rule (`__.*__`); both now share
+  `ef_core::draft::reserved_name`.
+- Live updates put a new or moved row at the bottom, whatever the query's order. Rows are
+  now kept in the query's full order (`ef_query::compare_documents`); a query that returns
+  chosen fields is left as it arrives.
+- On a window 1024 px wide or less the inspector opened over the results; it now starts
+  closed there. Choosing a collection now closes the navigation drawer.
+- An address entered as an emulator that answers, but not as one, gave "Request failed.
+  Other:" with nothing after it. It now says what to check.
+- `make desktop-check` failed about one run in four: its select-all in the query editor
+  was undone when the editor redrew. The check now selects until it holds; 3 of 3 pass.
+
+Walked and sound: delete with the typed ID, the deleted banner and recreate; delete with
+subcollections on an organization (102 documents below it; listing them took 12.8 s);
+drilling four levels down through subcollections; the Explorer's find box, server filter,
+paging under a filter, Copy IDs and Export selected; live updates (changed, added, removed,
+Clear marks, stopping on a new tab); five query tabs with their own text and rows; the
+builder's scope, comparisons, types, sort and limit on a collection group; the command
+palette and shortcuts; the drawer and inspector at 760 px; import, saved databases, manual
+emulator entry.
+
+Found and not fixed:
+
+16. Indexes: the filter is case-sensitive, matches the collection only, and gives no count
+    or empty message; a vector index shows no dimension; no sorting, no row actions.
+17. The project switcher does not offer local emulators; one must disconnect first.
+18. A reference to another database or project cannot be put back in the editor.
+19. The editor and the review dialog show the nested `a` → `b` and the top-level field
+    named `a.b` both as `a.b`. The writes are right; the labels cannot be told apart.
+20. The review dialog holds the whole before and after of a 1 MB string.
+21. The Typed source tab is read-only.
+22. A reference cell is plain text: no click-through to the document it names.
+23. The Explorer's server filter offers six comparisons; the builder offers fourteen.
+24. The builder says nothing about a value that does not fit its type (`yesterday` as a
+    timestamp): the SQL keeps the last good value and Run stays on.
+25. Query tabs have no upper bound (12 opened), and the palette finds commands only, not
+    collections or documents.
+26. Listing what is below a document for a tree delete took 12.8 s for 102 documents.
+27. Disconnect from the palette and removing a saved database ask nothing first.
+28. The manual emulator entry accepts any host, not only this machine.
+
+#### The findings, fixed: 2026-12-23
+
+Each was built, then checked in the browser on the sample database. `make check` passes
+(106 tests); `make desktop-check` passes 5 runs of 5.
+
+| # | Finding | What was done |
+|---|---------|---------------|
+| 1, 22 | References shown as bare paths, not clickable | A reference into this database is a link that opens its document; one into another database or project names it and is not a link (`refs.rs`, `display::reference_elsewhere`). |
+| 2, 6 | Control, direction-override and edge white-space characters invisible | `display::shown` puts a stand-in for each (`␉`, `␣`, `⟦U+202E⟧`) in values, field names, IDs and collection names. Joiners and direction marks are left: emoji and right-to-left text need them. |
+| 3, 7 | Missing parents unreachable; tree walk skipped what is below them | The tree walk lists with `show_missing`, so everything below a never-written parent is found. The Explorer has "Missing parents…", which reads the collection's names (at most 2,000, said to be billed) and opens what is below each. |
+| 4 | 4,007 columns | The grid draws the 100 most common fields and says so. |
+| 5, 20 | 1 MB string put whole into the page and the review | Text on screen is cut at 2,000 characters with its length; the typed source and the editor hold all of it. |
+| 8 | 5,000 rows drew in about 5 s | Results over 200 rows are drawn through a window (30 to 50 rows exist at a time): 1.7 s, most of it the fetch. Keys scroll by arithmetic. |
+| 9 | Saved-query delete had no way back | "Put it back" after a delete. |
+| 10 | Bulk delete logged as paths only; "Open" on deleted documents | The log holds every value each deleted document had; no "Open" on a deleted document. |
+| 11 | Activity search matched paths only | It matches the kind of change, paths, field places and values. |
+| 12 | SDK export: JavaScript only, nothing for chosen fields | A second target, the Node.js Admin SDK, which carries chosen fields and `OFFSET`. |
+| 13 | Refusable queries sent raw | Notes before running for two `!=`, two `ARRAY_CONTAINS` and an empty list ([T] emulator, [P] docs). They do not block: with OR the limits are per branch, and nothing is claimed there. |
+| 16 | Indexes page thin | The filter looks through collection, fields, scope and state in any case, with "n of 26 shown"; vector dimensions; sort by collection, scope or state; copy as `firestore.indexes.json`. |
+| 17 | Switcher did not offer emulators | It lists the emulators found and the address form. |
+| 18 | Cross-database reference not editable | The whole resource name is accepted and kept as written. |
+| 19 | `a.b` the field and `b` in `a` looked the same | Places are written as field paths: the first is `` `a.b` ``. |
+| 21 | Typed source read-only | In a draft it is a text box; "Apply to draft" is one undo step, reviewed and committed like any edit. |
+| 23 | Explorer filter had six comparisons | Ten: `in`, `not-in`, `array-contains`, `array-contains-any` added, lists written with commas. |
+| 25 | Palette found commands only | It opens collections by name and a document by its path. |
+| 26 | Tree listing 12.8 s for 102 documents | Eight documents are looked under at once: 1.6 s for 50. |
+| 27 | Disconnect and removing a saved database asked nothing | Disconnect asks first; removing says how to bring it back. |
+| 28 | Manual emulator entry took any host | A host that is not this machine gets a warning: no credentials, no encryption, writes allowed. |
+
+Not findings after all: 24 (the builder does name a value that does not fit its type, in
+`#b-problems`; the walk looked in the wrong place) and the tab bound in 25 (twelve query
+tabs is the bound; the walk stopped at it).
+
+#### The open items, closed: 2026-12-23
+
+Each was built, then checked in the browser on the sample database. `make check` passes
+(110 tests); `make desktop-check` passes 12 runs of 12.
+
+| Open item | What was done |
+|-----------|---------------|
+| 15: Settings held Appearance and Connection only | Six sections. **Connections**: the connection, the credentials on this computer (an added key can be removed when not in use), the count of saved databases. **Safety**: the default limit (25, 50, 100, 250 or 500 documents; choices, not tuning), and whether an emulator asks for typed confirmation (a Google Cloud connection always does). **Privacy**: the session log's size, a button to clear it, a switch that keeps values out of it, and what is kept on this computer (recent databases, kept drafts, saved queries) with a "Forget" for each that asks once. **Jev**: states that this version is built without it. **Keyboard**: every shortcut the app listens for, the same list the palette shows. |
+| A tree delete was logged as paths only | The tree listing asks for each document's fields (a listed document is one read with or without them), and a delete that passes its precondition logs exactly those values. 49 documents, 188 values in the walk. |
+| A reference in the review and the log had no database | Diff text names the database, and the project if it differs, of a reference that points elsewhere (`display::value_text_from`). A change of only the database now reads as one. |
+| Column widths shifted while a long result scrolled | A windowed grid holds its columns at the widths of the first draw (fixed layout, a longer value is cut with an ellipsis) until the result, its columns or the row height change. Identical at seven scroll positions over 5,000 rows. |
+| Missing parents had no row | Once "Missing parents…" has read the names, each missing parent is a row at the end of the Explorer's grid, in italics, with the way to its subcollections. Still asked for by a button: each name read is billed. |
+| Verify server state and Check document were not walked | Walked through a proxy cut while the emulator was frozen mid-write, so the write was applied and its answer lost. See finding 29. |
+
+29. **A connection that broke mid-write was reported as a failure.** Found by the walk above:
+    the commit was applied on the server and the app said "Request failed. Other: transport
+    error", with no "Verify server state". The service counted only a deadline, an unreachable
+    service and a cancel as an unknown outcome; a broken connection arrives as a status of no
+    particular kind. Fixed: every failure that is not the server refusing the write is an
+    unknown outcome (`Failure::outcome_unknown`). Walked again: "Outcome unknown", "Verify
+    server state" finds the write applied, closes the draft and logs it; a delete cut the same
+    way is found gone by "Check document". A service test cuts an answer short
+    (`lost_answer.rs`).
+
+Also fixed: the desktop check's editor typing, which failed about one run in three. It
+selected the old text from outside the editor, and a redraw could undo that. It now gives
+the editor the select-all chord as a key event.
+
+30. **A write had no deadline.** Against a server that keeps the connection open and never
+    answers, a commit waited for good. Fixed with Google's own numbers [P], from
+    `google/firestore/v1/firestore_grpc_service_config.json` in googleapis, which its client
+    libraries are generated with: 60 s for `Commit`, `BatchWrite`, `GetDocument`,
+    `ListDocuments` and `ListCollectionIds`; 300 s for `RunQuery`, `RunAggregationQuery` and
+    `BatchGetDocuments`; none for `Listen`, a stream that stays open. Google's configuration
+    also retries; this client does not: a second attempt at a guarded write would meet the
+    first one's result as a conflict, so the person is told the outcome is unknown and
+    verifies. A test (`ef-gcp/tests/emulator.rs`) connects to a server that never answers.
+    Walked with the emulator frozen: "Outcome unknown" at 60 s, and "Verify server state"
+    found the write not applied and the draft intact. `make check` passes (111 tests);
+    `make desktop-check` 3 of 3.
+
+Still open:
+
+- Jev itself: where it would be used is settled under "Jev" below; nothing is built, and any
+  live call spends the owner's TypeSafe key, so it waits to be asked for.
+- The shortcuts are fixed; there is no remapping.
+- Indexes against a real database beyond a count.
+
+Not proven: nothing here ran against real Google, so production limits (index entries per
+document, request size) are untested; the emulator accepted every document. One emulator
+serves one detected project, so `make check` expects the emulator started by `make emulator`
+and one service test fails under `make sample-emulator`.
+
 ### M4 Editing
 
 Draft as base snapshot plus typed patch, review diff, minimal field-mask commit with an `updateTime`
@@ -573,22 +772,73 @@ signing and the updater. `aws-lc-sys` needs a C toolchain on each runner.
 
 ## Jev
 
-Jev (TypeSafe's Choice, Score and Noul calls) is optional. The app is complete without it; with it
-off, nothing leaves the machine except Firestore traffic. Jev never writes and never runs a query.
+Jev (TypeSafe) is optional. The app is complete without it; with it off, nothing leaves the
+machine except Firestore traffic. It is turned on in Settings, and it is not built yet.
 
-Each use below is a candidate. It ships only after it beats its deterministic fallback on a test
-whose pass mark is written down first.
+What Jev is decides where it fits. Its calls judge; they do not write. Choice picks one of the
+options it is given and says how sure it is. Score places something on an ordered scale. Noul
+gives the probability that a statement is true. So Jev cannot produce SQL, a value or a
+document: it can only choose among things the app already has, or put a number on a doubt. It
+never writes, never runs a query, and never blocks one: with no answer in time the app does
+what it does today.
 
-| Candidate | Jev call | Fallback |
-|---|---|---|
-| Command palette understands intent ("show unpaid orders from last week") | Choice over commands | Fuzzy match |
-| Plain-language filter prefills builder rows from sampled field names; the user reviews and runs | Choice over fields and operators | Manual builder |
-| Review-changes warning when a diff looks unintended (type change, production target) | Noul | Fixed rules |
-| Tagging fields that look sensitive, for history and export redaction | Noul on field names | Name patterns |
-| Routing an error to its remedy | Choice over known remedies | Status-code table |
+That rules it in for the places where the app now guesses by a fixed rule, and out for the
+places where the app already knows.
 
-Data sent to Jev is field names only by default. Sending values is a per-connection opt-in and is
-off for any connection labelled production.
+| # | Where | The question Jev answers | Call | What is sent | Today's rule, which it must beat |
+|---|-------|--------------------------|------|--------------|----------------------------------|
+| 1 | Privacy: which fields the activity log and exports hide | "Does a field with this name, of this type, in this collection hold personal or secret data?" | Noul per field | Field names, types, collection name | The switch built today hides every value or none. A list of name patterns would be the plain rule. |
+| 2 | Review changes, and the bulk dry run | "Is this change likely a mistake?" A type changed, a field every sampled document has is removed, the label says production. | Noul per change | Field path, type before and after, how many sampled documents have the field, the environment label | Nothing is flagged today. Fixed rules for the same three cases would be the plain rule. |
+| 3 | Builder and Explorer filter: words into rows | "Which of these fields, and which of these ten comparisons, does this phrase mean?" The person still types the value, reviews the rows and runs. | Choice over the sampled fields, then over the comparisons | The phrase, field names and types | The person picks from two lists. |
+| 4 | A string that is another document's ID | "Which of these collections does a field named `customerId` point into?" Then the cell can offer to open it, as a reference does. | Choice over collection names, with "none" | Field name, collection names | Name matching: drop `Id`, try the plural. |
+
+Left out, and why:
+
+- Routing an error to its remedy. The status code already says which; there is nothing to judge.
+- Query notes, index advice, type mixes in a column. The app counts these exactly.
+- The command palette. Matching by text finds a command or a collection, and candidate 3
+  covers the plain-language case where it matters.
+- Anything that would write a query or a value. Jev does not produce text.
+
+Order: 1, then 2, then 3, then 4. The first two need only names and types, have a rule to
+beat that is easy to write down, and attach to features that exist (the log's redaction and
+the review dialog). The sample database has labelled ground truth for both: its field names
+are known, and a set of intended and unintended diffs can be written from it.
+
+Rules for all four, from the owner's standing ones:
+
+- Each ships only after it beats its plain rule on a test whose pass mark is written down
+  first, on cases held out from any tuning. Jev has lost such tests before (false asks) and
+  won others (routing); the test decides, not the idea.
+- Field names only by default. Sending values is a per-connection choice and is off, and
+  cannot be turned on, for a connection labelled production.
+- A Jev answer is shown as Jev's, with how sure it was, and never acts by itself: it marks a
+  field, flags a line, or fills a row for the person to accept.
+- A Jev call has a deadline and a spending limit, both to be set from measured numbers when
+  it is built, not chosen here.
+
+### Results
+
+| # | Run | Result |
+|---|-----|--------|
+| 1 | 2026-12-23, `experiments/jev/01-sensitive-fields` (plan in `PREREG.md`, written first) | **Not built.** On 298 held-out field names from public Stripe and GitHub descriptions, Jev made 15 errors and the name-pattern rule 16 (exact McNemar p = 1.00): G1 "better" failed. G2 "no less safe" passed: Jev missed 5 sensitive fields, the rule 11. Neither is good enough to hide fields by itself (the rule found 69% of them), so the all-or-none switch stays the only setting. 573 live calls, about $0.03 by gavel's measured rate. Labels were Claude's; several of Jev's false alarms are arguable. |
+| 4 | 2026-12-23, `experiments/jev/02-id-targets` (plan and amendment in `PREREG.md`) | **Not built on Jev.** 284 held-out Stripe fields, truth from Stripe's own marks. Name matching: 41 errors, 105 of 142 links found, 7 wrong links. Jev alone: 39 errors, 118 found, 24 wrong links (p = 0.87; both gates fail). Rule first and Jev only where the rule finds nothing: 39 errors, 107 found, 7 wrong links (p = 0.50; safe, and 2 links gained is too few). 1,224 live calls. |
+
+Candidates 2 and 3 are not run.
+
+**Built from run 4, without Jev (2026-12-23):** a string whose field name ends with a root
+collection's name (`customerId`, `customers`) is a link to that document in the grid, the
+inspector and the editor, dotted and titled as a guess (`ef-core/src/links.rs`). The walk over
+the sample database caught one fault the held-out fields had not: the rule's last step linked
+every `name` field to the `edge_names` collection. That step is out; without it the rule finds
+101 of 142 held-out ID fields with 7 wrong links (measured after the fact, see the run's
+`RESULTS.md`). A string inside an array is judged by the array's name (`customerIds`), in the
+inspector and the editor. A click looks for the document first: when there is none, a message
+says so and the page stays where it was. Not done: links from array cells in the grid, and
+targets in subcollections.
+
+Settings, when built: off by default; the key kept in the system keychain; one switch per
+use above; the per-connection "send values" choice; and a list of what was sent this session.
 
 ## Stack pins
 

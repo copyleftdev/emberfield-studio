@@ -12,6 +12,7 @@ members = [
     "crates/ef-web",
     "crates/ef-desktop",
     "crates/ef-fake",
+    "crates/ef-seed",
 ]
 
 [workspace.package]

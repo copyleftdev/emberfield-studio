@@ -148,11 +148,17 @@ pub enum Request {
         /// The document's `update_time` when it was read, RFC 3339: the delete's precondition.
         base_update_time: String,
     },
-    /// Every document stored below a document: in its subcollections, and in theirs. Names and
-    /// update times only.
+    /// Every document stored below a document: in its subcollections, and in theirs, each with
+    /// its update time and fields.
     ListTree {
         /// The document path below the root.
         path: String,
+    },
+    /// The missing documents of a collection: never written, or deleted, with documents still
+    /// below them. Reads the collection's names, up to a bound; each is billed as a read.
+    ListMissing {
+        /// The collection path below the root.
+        collection: String,
     },
     /// Watch a query for live updates, replacing any watch already running. Firestore sends
     /// the query's present result first, which is billed like a run of it.
@@ -192,6 +198,13 @@ pub enum Request {
         /// results start after it. `None` for the first page.
         #[serde(default)]
         after: Option<Document>,
+    },
+    /// How much this app keeps on this computer: recent databases, kept drafts, saved queries.
+    LocalData,
+    /// Forget everything of one kind kept on this computer. Nothing on a server is touched.
+    ClearLocal {
+        /// Which kind.
+        what: LocalKind,
     },
     /// Save the appearance preferences.
     SetPrefs {
@@ -279,6 +292,8 @@ pub enum Response {
     ProjectScan(ProjectScan),
     /// The answer to [`Request::ListTree`].
     Tree(Tree),
+    /// The answer to [`Request::ListMissing`].
+    Missing(Missing),
     /// The answer to [`Request::Watch`] and [`Request::PollWatch`].
     Watch(WatchState),
     /// The saved queries, by name: the answer to the saved-query requests.
@@ -290,6 +305,8 @@ pub enum Response {
     },
     /// The answer to [`Request::Status`], and to a connect or disconnect.
     Status(Status),
+    /// The answer to [`Request::LocalData`] and [`Request::ClearLocal`].
+    Local(LocalData),
     /// The answer to [`Request::ListCollections`].
     Collections(Collections),
     /// The answer to [`Request::ListProjects`].
@@ -374,6 +391,21 @@ pub struct TreeDoc {
     pub path: String,
     /// When it last changed, RFC 3339, if the server said: the precondition for deleting it.
     pub update_time: Option<String>,
+    /// What it held at that time: field name to `google.firestore.v1.Value` JSON. A delete
+    /// that passes the precondition removes exactly these values.
+    #[serde(default)]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The answer to [`Request::ListMissing`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Missing {
+    /// The paths of the missing documents, in name order.
+    pub paths: Vec<String>,
+    /// How many names were read to find them.
+    pub read: usize,
+    /// The collection holds more names than were read.
+    pub partial: bool,
 }
 
 /// The answer to [`Request::ListTree`].
@@ -538,6 +570,9 @@ pub struct IndexField {
     pub path: String,
     /// `ASCENDING`, `DESCENDING`, `CONTAINS` or `VECTOR`.
     pub mode: String,
+    /// For a vector field, how many dimensions the index was built for.
+    #[serde(default)]
+    pub dimension: Option<u32>,
 }
 
 /// One composite index.
@@ -656,13 +691,64 @@ pub enum Density {
     Comfortable,
 }
 
-/// Appearance preferences, saved by the shell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// The limits a person may choose as the default for a query that names none. Choices, not
+/// tuning: each is a page a grid can hold, and the first is the default.
+pub const LIMIT_CHOICES: [i32; 5] = [50, 25, 100, 250, 500];
+
+/// The limit put on a query that names none, unless the person chose another.
+pub const DEFAULT_LIMIT: i32 = 50;
+
+/// Preferences, saved by the shell. A field a saved record does not have takes its default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Prefs {
     /// The colour theme.
     pub theme: Theme,
     /// The density.
     pub density: Density,
+    /// The limit put on a query that names none: one of [`LIMIT_CHOICES`].
+    pub default_limit: i32,
+    /// Whether a delete or a bulk write on an emulator connection must be confirmed by typing.
+    /// A Google Cloud connection always asks for the typing.
+    pub typed_confirm: bool,
+    /// Whether the activity log leaves values out and keeps only where a write was and the
+    /// type of what it changed.
+    pub redact_log: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            density: Density::default(),
+            default_limit: DEFAULT_LIMIT,
+            typed_confirm: true,
+            redact_log: false,
+        }
+    }
+}
+
+/// What this app keeps on this computer besides credentials.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalKind {
+    /// The list of databases connected to before.
+    Recent,
+    /// Drafts kept for later, of every database.
+    Drafts,
+    /// Saved queries, of every database.
+    Queries,
+}
+
+/// The answer to [`Request::LocalData`]: how much of each kind is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalData {
+    /// Databases in the recent list.
+    pub recent: u64,
+    /// Kept drafts, over every database.
+    pub drafts: u64,
+    /// Databases that have saved queries.
+    pub query_sets: u64,
 }
 
 /// One page of collection IDs.

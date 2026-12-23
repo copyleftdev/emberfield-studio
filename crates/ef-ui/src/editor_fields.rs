@@ -34,15 +34,18 @@ pub(crate) fn root(app: App) -> String {
     })
 }
 
-/// A place in the document as text: `shipping.items[0]`.
+/// A place in the document as text: `shipping.items[0]`, written as a field path is.
 fn place(path: &[Step]) -> String {
     let mut out = String::new();
     for step in path {
         match step {
-            Step::Field(name) if out.is_empty() => out.push_str(name),
             Step::Field(name) => {
-                out.push('.');
-                out.push_str(name);
+                if !out.is_empty() {
+                    out.push('.');
+                }
+                // A name that is not a plain identifier is quoted, so `a.b` the one field
+                // cannot be read as `b` inside `a`.
+                out.push_str(&ef_value::segment_text(name));
             }
             Step::Index(index) => out.push_str(&format!("[{index}]")),
         }
@@ -188,7 +191,7 @@ fn name_cell(row: &FieldRow, expanded: RwSignal<BTreeSet<String>>) -> impl IntoV
             } else {
                 view! { <span class="disc"></span> }.into_any()
             }}
-            <span class="nm field-name">{row.label.clone()}</span>
+            <span class="nm field-name">{ef_core::display::name_shown(&row.label)}</span>
         </span>
     }
 }
@@ -267,12 +270,46 @@ fn field_row(
     };
     let class = value_class(row.kind, row.expandable);
     let text = row.text.clone();
+    // A reference names its database when that is not the one in use, and opens its document
+    // when it is.
+    let points_to = (row.kind == ef_value::Kind::Reference)
+        .then(|| {
+            app.editor.with_untracked(|e| {
+                let doc = e.as_ref()?;
+                match value_at(crate::editor::shown(doc), &row.path) {
+                    Some(ef_value::Value::Reference(name)) => Some(name.clone()),
+                    _ => None,
+                }
+            })
+        })
+        .flatten();
+    // A string that its field's name says is another document's ID opens that document.
+    let id = (row.kind == ef_value::Kind::String)
+        .then(|| {
+            app.editor.with_untracked(|e| {
+                let doc = e.as_ref()?;
+                let field = ef_core::links::naming_field(&row.path)?;
+                match value_at(crate::editor::shown(doc), &row.path) {
+                    Some(ef_value::Value::String(id)) => Some((field.to_owned(), id.clone())),
+                    _ => None,
+                }
+            })
+        })
+        .flatten();
     view! {
         <div class="ed-row" role="row" class:touched=mark.is_some()>
             {name_cell(&row, expanded)}
             <span role="cell"><span class="tg">{glyph(row.kind)} " " {row.kind.name()}</span></span>
             <span role="cell" class="ed-value">
-                <Show when=editing fallback=move || view! { <span class=class>{text.clone()}</span> }>
+                <Show when=editing fallback=move || match &points_to {
+                    Some(name) => view! { <span class=class>{crate::refs::reference(app, name)}</span> }.into_any(),
+                    None => {
+                        let link = id.as_ref().and_then(|(field, id)| {
+                            crate::refs::id_link(app, field, id, text.clone())
+                        });
+                        view! { <span class=class>{link.unwrap_or_else(|| text.clone().into_any())}</span> }.into_any()
+                    }
+                }>
                     <EditValue form />
                 </Show>
             </span>
@@ -285,6 +322,30 @@ fn field_row(
 }
 
 /// The type menu, value box and hint shared by editing a value and adding one.
+/// The most lines the value box grows to before it scrolls. A bound on its height.
+const MAX_ROWS: usize = 8;
+
+/// Enter applies the form the box is in; Shift+Enter is left alone and adds a line.
+fn submit_on_enter(ev: leptos::ev::KeyboardEvent) {
+    use wasm_bindgen::JsCast;
+    if ev.key() != "Enter" || ev.shift_key() || ev.is_composing() {
+        return;
+    }
+    ev.prevent_default();
+    let form = ev
+        .target()
+        .and_then(|target| {
+            target
+                .dyn_into::<leptos::web_sys::HtmlTextAreaElement>()
+                .ok()
+        })
+        .and_then(|area| area.form());
+    if let Some(form) = form {
+        // Refused only when the form is not in the page, and then there is nothing to apply.
+        drop(form.request_submit());
+    }
+}
+
 fn type_and_value(
     kind: RwSignal<String>,
     text: RwSignal<String>,
@@ -295,11 +356,16 @@ fn type_and_value(
             on:change=move |ev| kind.set(event_target_value(&ev))>
             {TYPES.into_iter().map(|t| view! { <option>{t}</option> }).collect_view()}
         </select>
-        <input id=value_id aria-label="Value" autocomplete="off" spellcheck="false"
+        // A text area, not a one-line input: an input drops line breaks from what it is given,
+        // and a string edited in one would be written back without them.
+        <textarea id=value_id aria-label="Value" autocomplete="off" spellcheck="false"
+            title="Enter applies. Shift+Enter adds a line."
+            rows=move || text.with(|t| t.lines().count().clamp(1, MAX_ROWS))
             disabled=move || kind.with(|k| no_text(k))
             placeholder=move || kind.with(|k| hint(k))
             prop:value=move || text.get()
-            on:input=move |ev| text.set(event_target_value(&ev)) />
+            on:keydown=submit_on_enter
+            on:input=move |ev| text.set(event_target_value(&ev))></textarea>
     }
 }
 
@@ -372,6 +438,9 @@ fn AddValue(target: RwSignal<Vec<Step>>) -> impl IntoView {
                 None
             }
             Err(AddError::NoName) => Some("Give it a name.".to_owned()),
+            Err(AddError::Reserved) => {
+                Some("Firestore keeps names that start and end with __ for itself.".to_owned())
+            }
             Err(AddError::Taken) => Some(format!("There is already a value named {field} there.")),
             Err(AddError::NotAContainer) => {
                 target.set(Vec::new());

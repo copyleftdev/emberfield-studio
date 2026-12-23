@@ -2,10 +2,11 @@
 //! or falls by itself: one document's lost precondition or refused permission does not stop the
 //! others, and each comes back with its own outcome.
 
+use crate::client::Auth;
 use crate::client::{Client, Document, document_from_proto, timestamp};
-use crate::write::{FieldWrite, masked_update, precondition};
+use crate::write::{FieldWrite, masked_update, precondition, proto_fields};
 use crate::{Error, Failure};
-use ef_value::Timestamp;
+use ef_value::{Fields, Timestamp};
 use gcloud_sdk::google::firestore::v1 as pb;
 
 /// The most writes one `BatchWrite` call takes. [P] Firestore `BatchWrite`: "up to 500 writes".
@@ -51,7 +52,7 @@ impl Client {
             documents: names.clone(),
             ..Default::default()
         };
-        let request = self.request(request).await?;
+        let request = self.query_request(request).await?;
         let mut stream = self.grpc.batch_get_documents(request).await?.into_inner();
         // The server answers in any order: each found document is put where its path was asked.
         let mut out: Vec<Option<Document>> = names.iter().map(|_| None).collect();
@@ -122,5 +123,51 @@ impl Client {
             });
         }
         Ok(out)
+    }
+
+    /// Put whole documents at their paths in one batch, replacing whatever is there, with no
+    /// precondition. This is for filling an emulator with sample data and is refused on every
+    /// other connection, where each write is guarded.
+    ///
+    /// # Errors
+    /// Not an emulator, more than [`MAX_BATCH`] documents, the call failed, or any one write was
+    /// refused (the others of the batch may have been applied).
+    pub async fn put_documents(&mut self, items: &[(String, Fields)]) -> Result<(), Error> {
+        if !matches!(self.auth, Auth::Emulator) {
+            return Err(Error::Endpoint(
+                "sample data is written to emulators only".to_owned(),
+            ));
+        }
+        if items.len() > MAX_BATCH {
+            return Err(Error::Endpoint(format!(
+                "a batch holds at most {MAX_BATCH} writes"
+            )));
+        }
+        let mut writes = Vec::with_capacity(items.len());
+        for (path, fields) in items {
+            writes.push(pb::Write {
+                operation: Some(pb::write::Operation::Update(pb::Document {
+                    name: self.target().resource(path.trim_matches('/')),
+                    fields: proto_fields(fields)?,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            });
+        }
+        let request = pb::BatchWriteRequest {
+            database: self.target().database_name(),
+            writes,
+            ..Default::default()
+        };
+        let request = self.request(request).await?;
+        let reply = self.grpc.batch_write(request).await?.into_inner();
+        let refused = reply.status.iter().position(|status| status.code != 0);
+        match refused.and_then(|at| Some((items.get(at)?, reply.status.get(at)?))) {
+            Some(((path, _), status)) => Err(Error::Endpoint(format!(
+                "{path} was refused: {}",
+                status.message
+            ))),
+            None => Ok(()),
+        }
     }
 }

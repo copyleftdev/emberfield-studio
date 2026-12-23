@@ -20,7 +20,9 @@ mod write;
 pub use write::FieldWrite;
 
 pub use auth::{Clock, Credential, Endpoints, ServiceAccountKey, TokenSource, UserCredential};
-pub use client::{Client, CollectionPage, Document, QueryPage, Target};
+pub use client::{
+    Client, CollectionPage, Deadlines, Document, Listed, NamePage, QueryPage, Target,
+};
 pub use convert::{ConvertError, from_proto, to_proto};
 pub use error::{Error, Failure};
 pub use google::{

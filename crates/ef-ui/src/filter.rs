@@ -11,8 +11,36 @@ use leptos::prelude::*;
 
 const DIALOG: &str = "filter-dialog";
 
-/// The comparisons the dialog offers. Array and set operators are written in Query Studio.
-const OPS: [Op; 6] = [Op::Eq, Op::Ne, Op::Ge, Op::Le, Op::Gt, Op::Lt];
+/// The comparisons the dialog offers: every one Firestore has that takes a value. The set
+/// operators take a list, written with commas.
+const OPS: [Op; 10] = [
+    Op::Eq,
+    Op::Ne,
+    Op::Ge,
+    Op::Le,
+    Op::Gt,
+    Op::Lt,
+    Op::In,
+    Op::NotIn,
+    Op::ArrayContains,
+    Op::ArrayContainsAny,
+];
+
+/// Whether the comparison takes a list of values.
+const fn takes_list(op: Op) -> bool {
+    matches!(op, Op::In | Op::NotIn | Op::ArrayContainsAny)
+}
+
+/// Read a list written with commas, each item as the chosen type.
+fn parse_list(kind: &str, text: &str) -> Result<Value, String> {
+    if text.trim().is_empty() {
+        return Err("Write at least one value; separate several with commas.".to_owned());
+    }
+    text.split(',')
+        .map(|item| parse_value(kind, item))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Value::Array)
+}
 
 /// The value types the dialog can write.
 pub(crate) const TYPES: [&str; 6] = ["string", "int64", "double", "boolean", "null", "timestamp"];
@@ -105,7 +133,7 @@ fn FilterFields(form: Form, choose: Callback<String>) -> impl IntoView {
                         {TYPES.into_iter().map(|t| view! { <option>{t}</option> }).collect_view()}
                     </select>
                 </label>
-                <label>"Value"
+                <label>{move || if op_from(&op.get()).is_some_and(takes_list) { "Values, separated by commas" } else { "Value" }}
                     <input id="filter-value" autocomplete="off"
                         disabled=move || kind.with(|k| k == "null")
                         prop:value=move || value.get()
@@ -118,7 +146,12 @@ fn FilterFields(form: Form, choose: Callback<String>) -> impl IntoView {
 /// The filter the controls describe, or why they do not describe one.
 fn read_clause(form: Form) -> Result<Clause, String> {
     let op = op_from(&form.op.get_untracked()).ok_or("Choose an operator.")?;
-    let value = parse_value(&form.kind.get_untracked(), &form.value.get_untracked())?;
+    let (kind, text) = (form.kind.get_untracked(), form.value.get_untracked());
+    let value = if takes_list(op) {
+        parse_list(&kind, &text)?
+    } else {
+        parse_value(&kind, &text)?
+    };
     if value == Value::Null && !matches!(op, Op::Eq | Op::Ne) {
         return Err("null can only be compared with == or !=.".to_owned());
     }

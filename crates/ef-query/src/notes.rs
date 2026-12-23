@@ -29,6 +29,9 @@ struct Shape {
     not_equal: bool,
     in_or_any: bool,
     or: bool,
+    /// How many `!=` tests there are, and how many `ARRAY_CONTAINS`.
+    not_equals: usize,
+    contains: usize,
 }
 
 pub(crate) fn notes(query: &Query) -> Vec<Note> {
@@ -40,6 +43,25 @@ pub(crate) fn notes(query: &Query) -> Vec<Note> {
                 &mut notes,
                 "not-in-combined",
                 "On a Standard edition database NOT IN cannot be combined with IN, ARRAY_CONTAINS_ANY, OR or !=.".to_owned(),
+            );
+        }
+        // With OR the limits below hold for each branch, which this count does not follow: say
+        // nothing sooner than say something wrong.
+        if !shape.or && shape.not_equals > 1 {
+            // [T] The emulator refuses it (2026-12-23): "only one '!=' filter is allowed".
+            note(
+                &mut notes,
+                "two-not-equal",
+                "Firestore accepts one != test in a query; this one has more and is expected to be refused.".to_owned(),
+            );
+        }
+        if !shape.or && shape.contains > 1 {
+            // [P] Firestore, "Query limitations": at most one array-contains clause per
+            // disjunction.
+            note(
+                &mut notes,
+                "two-array-contains",
+                "Firestore accepts one ARRAY_CONTAINS test in a query; this one has more and is expected to be refused.".to_owned(),
             );
         }
         if disjunctions(root) > MAX_DISJUNCTIONS {
@@ -108,6 +130,20 @@ fn leaves(notes: &mut Vec<Note>, root: &Filter) -> Shape {
                 } else {
                     0
                 };
+                if matches!(op, Op::In | Op::NotIn | Op::ArrayContainsAny)
+                    && matches!(value, Value::Array(items) if items.is_empty())
+                {
+                    // [T] The emulator refuses an empty list (2026-12-23).
+                    note(
+                        notes,
+                        "empty-list",
+                        format!(
+                            "The list for {path} is empty; Firestore needs at least one value and is expected to refuse this."
+                        ),
+                    );
+                }
+                shape.not_equals += usize::from(*op == Op::Ne);
+                shape.contains += usize::from(*op == Op::ArrayContains);
                 match op {
                     Op::Ne | Op::NotIn => {
                         shape.not_equal |= *op == Op::Ne;

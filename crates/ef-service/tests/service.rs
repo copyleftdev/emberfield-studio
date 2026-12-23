@@ -103,6 +103,9 @@ async fn prefs_default_then_persist() {
     let prefs = Prefs {
         theme: Theme::Light,
         density: Density::Compact,
+        default_limit: 250,
+        typed_confirm: false,
+        redact_log: true,
     };
     assert_eq!(
         service.handle(Request::SetPrefs { prefs }).await,
@@ -112,6 +115,47 @@ async fn prefs_default_then_persist() {
         panic!()
     };
     assert_eq!(second.prefs, prefs);
+
+    // A limit that is not one of the choices is refused and the saved record stays.
+    let odd = Prefs {
+        default_limit: 7,
+        ..prefs
+    };
+    let Response::Error(error) = service.handle(Request::SetPrefs { prefs: odd }).await else {
+        panic!()
+    };
+    assert_eq!(error.kind, ErrorKind::Invalid);
+
+    // A record saved before the newer preferences existed takes their defaults.
+    let old: Prefs = serde_json::from_str(r#"{"theme":"light","density":"compact"}"#).unwrap();
+    assert_eq!(
+        (old.default_limit, old.typed_confirm, old.redact_log),
+        (ef_api::DEFAULT_LIMIT, true, false)
+    );
+}
+
+#[tokio::test]
+async fn what_is_kept_on_this_computer_is_counted_and_forgotten_by_kind() {
+    let service = service(Env::default());
+    let empty = ef_api::LocalData {
+        recent: 0,
+        drafts: 0,
+        query_sets: 0,
+    };
+    assert_eq!(
+        service.handle(Request::LocalData).await,
+        Response::Local(empty)
+    );
+    for what in [
+        ef_api::LocalKind::Recent,
+        ef_api::LocalKind::Drafts,
+        ef_api::LocalKind::Queries,
+    ] {
+        assert_eq!(
+            service.handle(Request::ClearLocal { what }).await,
+            Response::Local(empty)
+        );
+    }
 }
 
 #[tokio::test]
@@ -660,10 +704,59 @@ async fn saved_queries_are_kept_by_name_per_database_and_an_emulator_keeps_no_in
     assert_eq!(left, ["paid=SELECT * FROM orders LIMIT 5"]);
     assert_eq!(names(service.handle(Request::ListQueries).await), left);
 
+    kept_data_is_counted_and_forgotten(&service).await;
+}
+
+/// An emulator keeps no indexes. Then, after two databases were connected to and one holds a
+/// saved query: what is kept is counted and forgotten by kind.
+async fn kept_data_is_counted_and_forgotten(service: &Service) {
     match service.handle(Request::ListIndexes).await {
         Response::Indexes(list) => assert!(!list.kept && list.indexes.is_empty()),
         other => panic!("expected an index list, got {other:?}"),
     }
+    let local = |response: Response| match response {
+        Response::Local(found) => (found.recent, found.drafts, found.query_sets),
+        other => panic!("expected local data, got {other:?}"),
+    };
+    assert_eq!(local(service.handle(Request::LocalData).await), (2, 0, 1));
+    let clear = |what| Request::ClearLocal { what };
+    assert_eq!(
+        local(service.handle(clear(ef_api::LocalKind::Queries)).await),
+        (2, 0, 0)
+    );
+    match service.handle(Request::ListQueries).await {
+        Response::Queries(queries) => assert!(queries.is_empty()),
+        other => panic!("expected queries, got {other:?}"),
+    }
+    assert_eq!(
+        local(service.handle(clear(ef_api::LocalKind::Recent)).await),
+        (0, 0, 0)
+    );
+    let Response::Status(status) = service.handle(Request::Status).await else {
+        panic!()
+    };
+    assert!(status.recent.is_empty() && status.connection.is_some());
+}
+
+/// The never-written parent under `treetest/root/b` is named when asked for.
+async fn missing_parents_are_named(service: &Service) {
+    let Response::Missing(missing) = service
+        .handle(Request::ListMissing {
+            collection: "treetest/root/b".into(),
+        })
+        .await
+    else {
+        panic!("expected the missing documents");
+    };
+    assert_eq!(missing.paths, ["treetest/root/b/ghost"]);
+    assert_eq!((missing.read, missing.partial), (2, false));
+    let not_a_collection = Request::ListMissing {
+        collection: "treetest/root".into(),
+    };
+    assert_eq!(
+        kind(&service.handle(not_a_collection).await),
+        ErrorKind::Invalid
+    );
 }
 
 #[tokio::test]
@@ -690,6 +783,8 @@ async fn everything_below_a_document_is_listed_parents_first_and_nothing_beside_
         "treetest/root/a/a2",
         "treetest/root/a/a1/deep/d1",
         "treetest/root/b/b1",
+        // `ghost` is never written: only the document below it exists.
+        "treetest/root/b/ghost/under/u1",
         "treetest/sibling",
         "treetest/sibling/a/x1",
     ];
@@ -714,9 +809,11 @@ async fn everything_below_a_document_is_listed_parents_first_and_nothing_beside_
             "treetest/root/a/a2",
             "treetest/root/b/b1",
             "treetest/root/a/a1/deep/d1",
+            "treetest/root/b/ghost/under/u1",
         ]
     );
     assert!(tree.docs.iter().all(|doc| doc.update_time.is_some()));
+    missing_parents_are_named(&service).await;
     let not_a_document = Request::ListTree {
         path: "treetest".into(),
     };

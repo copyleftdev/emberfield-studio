@@ -1,0 +1,1 @@
+This is a string field in a database. Its value may be the ID of a record in one of the collections listed. Which collection does it point into?

@@ -363,11 +363,20 @@ pub(crate) fn BuilderPanel() -> impl IntoView {
 #[component]
 pub(crate) fn SdkDialog() -> impl IntoView {
     let app = expect_context::<App>();
+    // Which SDK the code is for: the web one, or the Node.js Admin one.
+    let admin = RwSignal::new(false);
     let export = Memo::new(move |_| {
+        let admin = admin.get();
         app.sql.with(|sql| {
             ef_query::parse(sql)
                 .map_err(|_| "text that is not a complete query".to_owned())
-                .and_then(|query| ef_core::sdk::javascript(&query))
+                .and_then(|query| {
+                    if admin {
+                        ef_core::sdk::admin(&query)
+                    } else {
+                        ef_core::sdk::javascript(&query)
+                    }
+                })
         })
     });
     let code = move || export.with(|e| e.as_ref().map(|e| e.code.clone()).unwrap_or_default());
@@ -376,15 +385,25 @@ pub(crate) fn SdkDialog() -> impl IntoView {
             <div class="dlg-body">
                 <h2 id="sdk-title">"SDK export"</h2>
                 <p class="dlg-note">
-                    "The query in the editor as code for the Firebase JavaScript SDK (modular API). \
-                     Read-only: Emberfield doesn't run code."
+                    "The query in the editor as code. Read-only: Emberfield doesn't run code."
                 </p>
+                <label class="sdk-lang">"Written for"
+                    <select id="sdk-lang"
+                        on:change=move |ev| admin.set(event_target_value(&ev) == "admin")>
+                        <option value="web">"Web: Firebase JavaScript SDK (modular API)"</option>
+                        <option value="admin">"Server: Node.js Admin SDK (firebase-admin)"</option>
+                    </select>
+                </label>
                 <Show when=move || export.with(Result::is_ok)
                     fallback=move || view! {
                         <p class="err-text" id="sdk-refusal" role="alert">
                             {icon(Icon::CircleAlert)} "This query uses "
                             {move || export.with(|e| e.as_ref().err().cloned())}
-                            ". There is no SDK code for it."
+                            {move || if admin.get() {
+                                ". There is no Admin SDK code for it."
+                            } else {
+                                ". There is no web SDK code for it; the Admin SDK may have a call."
+                            }}
                         </p>
                     }>
                     <pre class="mono saved-sql" id="sdk-code">{code}</pre>

@@ -1,0 +1,19 @@
+[package]
+name = "ef-seed"
+description = "The sample database: one made-up company, the same documents on every run, written to an emulator. Never part of the app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ef-value = { workspace = true }
+ef-gcp = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros"] }
+
+[dev-dependencies]
+ef-query = { workspace = true }
+
+[lints]
+workspace = true

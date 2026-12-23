@@ -1,7 +1,7 @@
 //! The state of the document editor: the loaded document, its draft with undo, the copy of the
 //! draft kept on this computer, a conflict with a newer version, and delete with undo.
 
-use crate::activity::{Kind, Touched, lines};
+use crate::activity::{Kind, Touched, differ};
 use crate::bridge::call;
 use crate::model::{App, Doc, decode_error, unexpected};
 use ef_api::{ApiError, ErrorKind, Request, Response, SavedDraft};
@@ -156,6 +156,21 @@ impl App {
         }
         self.editor.set(None);
         self.read_editor(path);
+    }
+
+    /// Open the document a string was guessed to be the ID of. The guess may be wrong, so the
+    /// document is looked for first: when there is none, say so and stay where we are.
+    pub fn open_guess(self, path: String) {
+        leptos::task::spawn_local(async move {
+            match fetch(&path).await {
+                Ok(Some(_)) => self.open_editor(path),
+                Ok(None) => self.say(&format!(
+                    "No document at /{}. The link was a guess from the field's name.",
+                    ef_core::display::name_shown(&path)
+                )),
+                Err(error) => self.say(&error.message),
+            }
+        });
     }
 
     /// Close the editor. A draft with changes stays kept on this computer and comes back when
@@ -387,7 +402,7 @@ impl App {
                     if let Some(draft) = &doc.draft {
                         let touched = Touched {
                             path: doc.path.clone(),
-                            lines: lines(&doc.base, draft),
+                            lines: self.lines(&doc.base, draft),
                         };
                         self.log(Kind::Edit, vec![touched]);
                     }
@@ -497,7 +512,7 @@ impl App {
         let row = self.forget_row(&doc.path);
         let touched = Touched {
             path: doc.path.clone(),
-            lines: lines(&doc.base, &Fields::new()),
+            lines: self.lines(&doc.base, &Fields::new()),
         };
         self.log(Kind::Delete, vec![touched]);
         let left = match stay {
@@ -559,7 +574,7 @@ impl App {
             let found = fetch(&doc.path).await;
             self.editor_busy.set(false);
             match found {
-                Ok(Some(server)) if lines(&server.fields, &draft).is_empty() => {
+                Ok(Some(server)) if !differ(&server.fields, &draft) => {
                     let _done = call(&Request::DropDraft {
                         path: doc.path.clone(),
                     })
@@ -568,7 +583,7 @@ impl App {
                     done();
                     let touched = Touched {
                         path: doc.path.clone(),
-                        lines: lines(&doc.base, &draft),
+                        lines: self.lines(&doc.base, &draft),
                     };
                     self.log(Kind::Edit, vec![touched]);
                     self.say("Verified: your write was applied. The document was reloaded.");
@@ -645,7 +660,7 @@ impl App {
                     self.deleted.set(None);
                     let touched = Touched {
                         path: gone.path.clone(),
-                        lines: lines(&Fields::new(), &gone.fields),
+                        lines: self.lines(&Fields::new(), &gone.fields),
                     };
                     self.log(Kind::Restore, vec![touched]);
                     if let (Some(row), Ok(Some(doc))) = (gone.row, fetch(&gone.path).await) {

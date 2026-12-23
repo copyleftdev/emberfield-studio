@@ -70,6 +70,8 @@ pub struct IndexField {
     pub path: String,
     /// `ASCENDING`, `DESCENDING`, `CONTAINS` or `VECTOR`, verbatim from the server.
     pub mode: String,
+    /// For a vector field, how many dimensions the index was built for.
+    pub dimension: Option<u32>,
 }
 
 /// A composite index of a database.
@@ -108,6 +110,10 @@ fn index_from(index: admin::Index) -> Option<Index> {
         .iter()
         .map(|field| IndexField {
             path: field.field_path.clone(),
+            dimension: match &field.value_mode {
+                Some(ValueMode::VectorConfig(config)) => u32::try_from(config.dimension).ok(),
+                _ => None,
+            },
             mode: match &field.value_mode {
                 Some(ValueMode::Order(order)) => Order::try_from(*order)
                     .map_or("ORDER_UNSPECIFIED", |order| order.as_str_name())

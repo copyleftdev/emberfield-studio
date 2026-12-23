@@ -122,3 +122,54 @@ fn proto_conversion_round_trips_every_kind() {
     let Value::Map(fields) = &back else { panic!() };
     assert_eq!(fields["v"], Value::Vector(vec![0.5]));
 }
+
+/// A server that takes the connection and every byte sent to it, and never answers.
+async fn silent_server() -> String {
+    use tokio::io::AsyncReadExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut sink = [0_u8; 4096];
+                while socket.read(&mut sink).await.is_ok_and(|n| n != 0) {}
+            });
+        }
+    });
+    address
+}
+
+#[tokio::test]
+async fn a_server_that_never_answers_is_given_up_on_at_the_deadline() {
+    let short = std::time::Duration::from_millis(300);
+    let client = Client::emulator(&silent_server().await, target())
+        .await
+        .unwrap()
+        .with_deadlines(ef_gcp::Deadlines {
+            call: short,
+            query: short,
+        });
+    let started = std::time::Instant::now();
+
+    // A write: the outcome is unknown, not a failure.
+    let mut fields = ef_value::Fields::new();
+    fields.insert("n".to_owned(), Value::Integer(1));
+    let wrote = client
+        .clone()
+        .create_document("scratch/never", &fields)
+        .await;
+    let Err(ef_gcp::Error::Status { failure, .. }) = wrote else {
+        panic!("{wrote:?}")
+    };
+    assert!(failure.outcome_unknown(), "{failure:?}");
+
+    // A read and a query end too.
+    assert!(client.clone().get_document("scratch/never").await.is_err());
+    assert!(client.clone().scan("scratch", 5).await.is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+
+    // What the app runs with is what Google publishes for its own clients.
+    let google = ef_gcp::Deadlines::default();
+    assert_eq!((google.call.as_secs(), google.query.as_secs()), (60, 300));
+}

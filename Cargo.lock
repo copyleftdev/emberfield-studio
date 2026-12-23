@@ -1284,6 +1284,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ef-seed"
+version = "0.0.0"
+dependencies = [
+ "ef-gcp",
+ "ef-query",
+ "ef-value",
+ "tokio",
+]
+
+[[package]]
 name = "ef-service"
 version = "0.0.0"
 dependencies = [

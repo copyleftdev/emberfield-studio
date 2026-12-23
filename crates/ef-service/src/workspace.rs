@@ -18,6 +18,7 @@ impl Service {
         match request {
             Request::ListIndexes => self.list_indexes().await,
             Request::ListTree { path } => self.list_tree(path).await,
+            Request::ListMissing { collection } => self.list_missing(collection).await,
             Request::Watch { sql, default_limit } => self.watch(&sql, default_limit).await,
             Request::PollWatch => self.poll_watch().await,
             Request::Unwatch => self.unwatch().await,
@@ -42,8 +43,11 @@ impl Service {
         };
         let at = &live.connection;
         Ok(format!(
-            "queries:{}/{}/{}",
-            at.endpoint, at.project, at.database
+            "{}{}/{}/{}",
+            crate::local::QUERIES_PREFIX,
+            at.endpoint,
+            at.project,
+            at.database
         ))
     }
 
@@ -163,6 +167,7 @@ impl Service {
                             .map(|field| IndexField {
                                 path: field.path,
                                 mode: field.mode,
+                                dimension: field.dimension,
                             })
                             .collect(),
                     })

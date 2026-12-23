@@ -2,7 +2,7 @@
 EMULATOR_HOST ?= 127.0.0.1:8686
 TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
 
-.PHONY: help check test ui editor emulator seed web web-fake desktop desktop-check bundle
+.PHONY: help check test ui editor emulator seed sample-emulator sample sample-catalogue web web-fake desktop desktop-check bundle
 
 help:             ## list the targets
 	@grep -E '^[a-z-]+: .*##' $(MAKEFILE_LIST) | sed -E 's/: .*## /\t/' | expand -t 12
@@ -30,6 +30,15 @@ emulator:         ## start a local Firestore emulator on $(EMULATOR_HOST)
 
 seed:             ## fill the emulator with the demo data
 	dev/seed.sh $(EMULATOR_HOST)
+
+sample-emulator:  ## start an emulator whose project is the sample company (stop the other one first)
+	cd dev/emulator && firebase emulators:start --only firestore --project demo-ember-supply
+
+sample:           ## write the sample database (docs/sample-data.md) into the emulator
+	cargo run -q --release -p ef-seed -- --host $(EMULATOR_HOST)
+
+sample-catalogue: ## rewrite docs/sample-data.md from the generator
+	cargo run -q --release -p ef-seed -- --catalogue > docs/sample-data.md
 
 web: ui           ## the interface in a browser, for development; prints its URL
 	cargo run -q -p ef-web -- --ui crates/ef-ui/dist

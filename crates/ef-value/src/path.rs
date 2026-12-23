@@ -112,21 +112,28 @@ impl fmt::Display for FieldPath {
             if index > 0 {
                 f.write_str(".")?;
             }
-            if is_plain(segment) {
-                f.write_str(segment)?;
-                continue;
-            }
-            f.write_str("`")?;
-            for c in segment.chars() {
-                if c == '`' || c == '\\' {
-                    f.write_str("\\")?;
-                }
-                write!(f, "{c}")?;
-            }
-            f.write_str("`")?;
+            f.write_str(&segment_text(segment))?;
         }
         Ok(())
     }
+}
+
+/// One segment as it is written in a path: as it is when it is a plain identifier, else quoted
+/// in backticks. So a key named `a.b` reads `` `a.b` `` and cannot be taken for `a` then `b`.
+#[must_use]
+pub fn segment_text(segment: &str) -> String {
+    if is_plain(segment) {
+        return segment.to_owned();
+    }
+    let mut out = String::from("`");
+    for c in segment.chars() {
+        if c == '`' || c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('`');
+    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

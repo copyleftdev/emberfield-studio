@@ -78,6 +78,15 @@ feature, what was proven and how, and what was not.
 | `ef-desktop` | The Tauri app |
 | `ef-web` | A loopback-only browser shell for development |
 | `ef-fake` | A gRPC stand-in for Google's discovery services, for tests and `make web-fake` |
+| `ef-seed` | The sample database: a made-up company of about 142,000 documents, generated the same on every run |
+
+## Sample database
+
+    make sample-emulator     # an emulator whose project is demo-ember-supply
+    make sample              # fill it: about 142,000 documents in a few seconds
+
+`docs/sample-data.md` lists every collection, the queries whose answers are known, and each
+edge case. It goes to local emulators only.
 
 `dev/` holds the emulator setup, the seed data, the editor bundle's source and the desktop check.
 The look and behaviour follow a separate design prototype; `design-specs/` holds the UX

@@ -94,6 +94,7 @@ pub(crate) fn Workbench() -> impl IntoView {
             <Footer />
         </div>
         <Switcher />
+        <DisconnectDialog />
         <crate::palette::Palette />
         <crate::palette::Shortcuts />
         <Toast />
@@ -150,6 +151,7 @@ fn Switcher() -> impl IntoView {
                 </Show>
                 <crate::import::SavedList switching=true />
                 <crate::onboarding::RecentList switching=true />
+                <crate::onboarding::Emulators />
                 <div class="dlg-actions">
                     {move || accounts().into_iter().map(|account| {
                         let id = account.id.clone();
@@ -162,6 +164,32 @@ fn Switcher() -> impl IntoView {
                     }).collect_view()}
                     <span class="grow"></span>
                     <button class="btn" on:click=move |_| bridge::close_dialog(SWITCH)>"Close"</button>
+                </div>
+            </div>
+        </dialog>
+    }
+}
+
+pub(crate) const DISCONNECT: &str = "disconnect-dialog";
+
+/// Disconnecting drops what the session holds, so it is asked first.
+#[component]
+fn DisconnectDialog() -> impl IntoView {
+    let app = expect_context::<App>();
+    view! {
+        <dialog id=DISCONNECT aria-labelledby="disconnect-title">
+            <div class="dlg-body">
+                <h2 id="disconnect-title">"Disconnect?"</h2>
+                <p class="dlg-note">
+                    "This closes what is open here: tabs, drafts on screen and this session's activity log. \
+                     Kept drafts and saved queries stay on this computer with their database."
+                </p>
+                <div class="dlg-actions">
+                    <button class="btn" on:click=move |_| bridge::close_dialog(DISCONNECT)>"Stay connected"</button>
+                    <button id="disconnect-go" class="btn primary" on:click=move |_| {
+                        bridge::close_dialog(DISCONNECT);
+                        app.disconnect();
+                    }>"Disconnect"</button>
                 </div>
             </div>
         </dialog>
