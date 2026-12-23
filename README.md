@@ -59,8 +59,9 @@ worked on with no Google account. With real gcloud credentials on the machine
 ## What is not here yet
 
 Writes to Google Cloud databases (they are read-only until that is switched on),
-Enterprise-edition pipelines, the Jev assistance and the settings sections for safety, privacy
-and keyboard. Nothing has been built or run on Windows or macOS yet. `PLAN.md` says, for every
+Enterprise-edition pipelines, Jev assistance (two tested uses did not beat a plain rule, so
+nothing calls it), keyboard shortcut remapping, and installers. CI builds the app and runs the
+tests on Windows, macOS and Linux; nobody has yet opened the app on Windows or macOS. `PLAN.md` says, for every
 feature, what was proven and how, and what was not.
 
 ## Layout

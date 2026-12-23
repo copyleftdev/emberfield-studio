@@ -770,6 +770,14 @@ confirming read.
 Tauri bundles are built per platform, so releases come from a CI matrix (Windows, macOS, Linux), with
 signing and the updater. `aws-lc-sys` needs a C toolchain on each runner.
 
+Done 2026-12-23 (`.github/workflows/ci.yml`, run 51432831031): on every push to `main`, Linux
+runs the whole of `make check` against a Firestore emulator. Started by hand or by a version
+tag, Windows and macOS build the interface and the desktop app and run the tests that need
+nothing running. All three pass. The first runs found two faults, both in tests and neither in
+the app: a Windows checkout turned `docs/sample-data.md` to CRLF (now `.gitattributes`), and a
+store test deleted a folder with its database still open. Not done: installers, signing, the
+updater, and opening the app on Windows or macOS; the desktop check drives it on Linux only.
+
 ## Jev
 
 Jev (TypeSafe) is optional. The app is complete without it; with it off, nothing leaves the
