@@ -1,0 +1,6 @@
+# What CodeQL reads. Integration tests are left out: nothing in them ships, and the only
+# findings there were assertion messages that print a response, which the logging query takes
+# for secrets being logged (the credentials in those tests are generated fixtures).
+name: emberfield
+paths-ignore:
+  - "crates/*/tests/**"
