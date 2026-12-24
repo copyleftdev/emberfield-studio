@@ -1,0 +1,1 @@
+{"mapValue":{"fields":{"a":{"integerValue":"1"},"b":{"arrayValue":{"values":[{"doubleValue":"NaN"},{"timestampValue":"2026-01-01T00:00:00.5Z"},{"geoPointValue":{"latitude":1,"longitude":2}},{"bytesValue":"AAE="},{"referenceValue":"projects/p/databases/(default)/documents/a/b"},{"nullValue":null},{"booleanValue":true},{"stringValue":"x"}]}}}}}

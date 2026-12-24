@@ -1,0 +1,1 @@
+SELECT * FROM orders WHERE status = 'paid' AND total > 100 ORDER BY total DESC LIMIT 5

@@ -1,8 +1,11 @@
 {
   "name": "emberfield-emulator",
   "private": true,
-  "description": "The Firebase CLI the Firestore emulator is started with, pinned so every machine and CI run the same emulator. `make emulator` installs it on first use.",
+  "description": "The Firebase CLI the Firestore emulator is started with, pinned so every machine and CI run the same emulator. `make emulator` installs it on first use. The override moves two transitive users of glob 10 (and its minimatch 9, both with published advisories) to the glob the CLI itself uses.",
   "devDependencies": {
     "firebase-tools": "16.0.1"
+  },
+  "overrides": {
+    "glob@^10": "14.0.9"
   }
 }

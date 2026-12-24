@@ -1,0 +1,44 @@
+# Fuzz targets for the code that reads text nobody checked first: the SQL a user types, the
+# Firestore wire JSON, and the value boxes of the editor. Run with cargo-fuzz on nightly:
+#
+#     cargo +nightly fuzz run parse_sql -- -max_total_time=60
+#
+# Its own workspace, so the main one builds on stable without libFuzzer.
+[package]
+name = "emberfield-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ef-query = { path = "../crates/ef-query" }
+ef-value = { path = "../crates/ef-value" }
+ef-core = { path = "../crates/ef-core" }
+
+[[bin]]
+name = "parse_sql"
+path = "fuzz_targets/parse_sql.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_value"
+path = "fuzz_targets/wire_value.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "typed_entry"
+path = "fuzz_targets/typed_entry.rs"
+test = false
+doc = false
+bench = false

@@ -57,7 +57,7 @@ wasm-bindgen = { version = "0.2" }
 wasm-bindgen-futures = { version = "0.4" }
 js-sys = { version = "0.3" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
-tower-http = { version = "0.6", default-features = false, features = ["fs"] }
+tower-http = { version = "0.7", default-features = false, features = ["fs"] }
 getrandom = { version = "0.4" }
 # RSA signing for service account keys. Already in the tree through rustls; named here to pin it.
 aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys"] }
