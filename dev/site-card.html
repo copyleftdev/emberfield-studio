@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- The picture shown when the website is shared (site/media/card.png): open at 1200x630 and
+     take a picture of the page. -->
+<meta charset="utf-8">
+<style>
+@font-face { font-family: Inter; font-weight: 100 900; src: url("../site/fonts/inter-latin-wght-normal.woff2") format("woff2"); }
+html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #101318; color: #F2F4F6; font-family: Inter, sans-serif; }
+.bg { position: absolute; inset: 0; background: url("../site/media/ember-poster.jpg") center/cover; opacity: .9; }
+.shade { position: absolute; inset: 0; background: linear-gradient(100deg, rgb(16 19 24 / .92) 30%, rgb(16 19 24 / .2)); }
+.text { position: absolute; left: 72px; top: 76px; width: 560px; }
+.brand { display: flex; align-items: center; gap: 14px; font-weight: 700; font-size: 30px; letter-spacing: -.6px; }
+.brand img { width: 44px; height: 44px; }
+h1 { margin: 54px 0 0; font-size: 68px; line-height: 1.04; letter-spacing: -.035em; }
+h1 em { font-style: normal; background: linear-gradient(100deg, #FFD6A0, #F5A15C 45%, #DD7036); -webkit-background-clip: text; color: transparent; }
+p { margin: 26px 0 0; font-size: 25px; line-height: 1.4; color: #B2BEC9; }
+.shot { position: absolute; left: 690px; top: 120px; width: 760px; border: 1px solid #303944; border-radius: 14px; overflow: hidden;
+  box-shadow: 0 40px 100px -20px rgb(0 0 0 / .8), 0 -30px 120px -40px rgb(245 161 92 / .35); transform: perspective(1600px) rotateY(-9deg) rotateX(3deg); }
+.shot img { display: block; width: 100%; }
+</style>
+<div class="bg"></div><div class="shade"></div>
+<div class="shot"><img src="../site/media/screenshot.png" alt=""></div>
+<div class="text">
+  <div class="brand"><img src="../site/media/emberfield-symbol-color.svg" alt="">emberfield</div>
+  <h1>The workbench <em>Firestore</em> never shipped.</h1>
+  <p>A desktop app for Cloud Firestore. Open source, for Windows, macOS and Linux.</p>
+</div>

@@ -1,0 +1,35 @@
+{
+  "name": "Emberfield \u00b7 Firestore Studio",
+  "short_name": "Emberfield",
+  "description": "A desktop GUI for Cloud Firestore.",
+  "start_url": "./",
+  "display": "browser",
+  "background_color": "#101318",
+  "theme_color": "#101318",
+  "icons": [
+    {
+      "src": "icons/emberfield-app-icon-rounded-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/emberfield-app-icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/emberfield-app-icon-rounded-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/emberfield-app-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
