@@ -37,11 +37,13 @@ jobs:
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-fuzz@0.13.1
+      # The target is named because the installed cargo-fuzz is a static build and would
+      # otherwise aim at musl, which the sanitizer cannot use.
       - name: Fuzz
         working-directory: fuzz
         run: |
           mkdir -p "corpus/${{ matrix.target }}" "seeds/${{ matrix.target }}"
-          cargo "+$NIGHTLY" fuzz run "${{ matrix.target }}" "corpus/${{ matrix.target }}" "seeds/${{ matrix.target }}" \
+          cargo "+$NIGHTLY" fuzz run --target x86_64-unknown-linux-gnu "${{ matrix.target }}" "corpus/${{ matrix.target }}" "seeds/${{ matrix.target }}" \
             -- -max_total_time="$SECONDS_EACH"
       - name: Keep what crashed it
         if: failure()

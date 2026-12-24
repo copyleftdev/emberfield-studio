@@ -1,0 +1,24 @@
+# Advisories that scanners reading the OSV database (OpenSSF Scorecard among them) report against
+# Cargo.lock, and why each is accepted. All five are "unmaintained" notices: none describes a
+# vulnerability, and none has a fixed version to move to. `cargo deny check` in CI still fails
+# on any real vulnerability, and on an unmaintained crate this workspace depends on directly.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste is unmaintained, not vulnerable. A compile-time macro crate that Leptos (either_of, tachys) depends on; it goes when Leptos drops it."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant is unmaintained, not vulnerable. It comes with zbus, which the keyring crate uses to reach the Linux Secret Service; Linux builds only."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names is unmaintained, not vulnerable. Same path as zvariant: keyring, zbus; Linux builds only."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive is unmaintained, not vulnerable. Same path as zvariant: keyring, zbus; Linux builds only."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono is unmaintained, not vulnerable. It is in Cargo.lock only as an optional dependency of serde_with that no feature here turns on, so it is not compiled into the app."
