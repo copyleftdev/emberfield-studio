@@ -856,6 +856,26 @@ Release 0.1.0 and its acceptance walk, 2026-12-23:
 - **Not walked:** the app on Windows or macOS; real Google Cloud (the stand-in only); adding a
   service account key through the dialog.
 
+Trust and release 0.1.2, 2026-12-23 (the owner made the repository public the same day):
+
+- **In CI:** `cargo deny check` before anything is built; every action pinned by commit and
+  every installed tool by version; CodeQL over the Rust code and the workflows; OpenSSF
+  Scorecard; three fuzz targets (`fuzz/`: the SQL parser, the wire JSON, the editor's value
+  boxes) for five minutes each, weekly and on any change to what they read. The first CI run
+  tried 1.3 million inputs on the parser and about 8 million on each of the others, no crash.
+- **In a release:** `SHA256SUMS`, a CycloneDX bill of materials, and a signed build provenance
+  statement for every file, also attached as `.intoto.jsonl`. Releases are immutable. Starting
+  the `ci` workflow by hand rehearses the release job without publishing. Checked on 0.1.2:
+  the `.deb` matches its checksum, and `gh attestation verify` names `ci.yml`, the tag and the
+  tagged commit.
+- **Accepted, with the reason beside each:** five "unmaintained" notices on crates further down
+  the tree (`osv-scanner.toml`; none is a vulnerability), and one CodeQL finding on
+  `Request::from_json`, dismissed as a false positive (a typed serde decode of the app's own
+  request). CodeQL does not read `crates/*/tests`.
+- **`main`:** a ruleset refuses force pushes and deletion. Pull requests are not required.
+- **Open, for the owner:** the OpenSSF Best Practices questionnaire; Apple and Windows signing
+  certificates; whether 0.1.0 and 0.1.1, which have no provenance, stay listed.
+
 
 ### M4 Editing
 
