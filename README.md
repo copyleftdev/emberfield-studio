@@ -4,6 +4,8 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/copyleftdev/emberfield-studio/badge)](https://scorecard.dev/viewer/?uri=github.com/copyleftdev/emberfield-studio)
 [![licence: MIT or Apache-2.0](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-blue)](#licence)
 
+![Emberfield: browsing a collection, opening a document, then typing a SQL query that fills the builder and runs](docs/media/emberfield.gif)
+
 A desktop workbench for Cloud Firestore, written in Rust: a Tauri 2 app for Windows, macOS and Linux
 with a Leptos interface compiled to WebAssembly. The name and brand are provisional and nothing here
 is affiliated with Google.
