@@ -33,7 +33,7 @@ jobs:
       # died with a bus error while writing one. Line tables keep file and line in a panic.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System libraries for the desktop shell
         run: |
           sudo apt-get update
@@ -94,7 +94,7 @@ jobs:
       # The AppImage tools are AppImages themselves; the runner has no FUSE to mount them.
       APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System libraries for the desktop shell (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -156,7 +156,7 @@ jobs:
           ls -l out
           test "$(ls out | wc -l)" -ge 3
       # The software bill of materials: every crate in the desktop app, with version and licence.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: source
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
