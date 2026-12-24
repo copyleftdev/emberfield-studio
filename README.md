@@ -4,6 +4,8 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/copyleftdev/emberfield-studio/badge)](https://scorecard.dev/viewer/?uri=github.com/copyleftdev/emberfield-studio)
 [![licence: MIT or Apache-2.0](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-blue)](#licence)
 
+**[Website and downloads](https://copyleftdev.github.io/emberfield-studio/)**
+
 ![Emberfield: browsing a collection, opening a document, then typing a SQL query that fills the builder and runs](docs/media/emberfield.gif)
 
 A desktop workbench for Cloud Firestore, written in Rust: a Tauri 2 app for Windows, macOS and Linux
@@ -12,6 +14,7 @@ is affiliated with Google.
 
 - `PLAN.md`: decisions, what has been proven, the milestones and their gates.
 - `design-specs/`: the UX specification and the brand kit.
+- `site/`: the website, published to GitHub Pages; `dev/hero-video/` draws its background film.
 - `docs/research/`: the Firestore capability survey and the crate survey behind the stack.
 
 ## Run it

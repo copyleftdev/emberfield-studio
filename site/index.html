@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emberfield · Firestore Studio</title>
+<meta name="description" content="A desktop workbench for Cloud Firestore. Browse collections, inspect typed documents and query with SQL, on Windows, macOS and Linux. Open source.">
+<meta property="og:title" content="Emberfield · Firestore Studio">
+<meta property="og:description" content="A desktop workbench for Cloud Firestore. Browse, inspect and query with SQL. Open source, for Windows, macOS and Linux.">
+<meta property="og:image" content="https://copyleftdev.github.io/emberfield-studio/media/tour.gif">
+<meta name="theme-color" content="#101318">
+<link rel="icon" href="media/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: Inter; font-weight: 100 900; font-display: swap; src: url("fonts/inter-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-display: swap; src: url("fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 500; font-display: swap; src: url("fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2"); }
+:root {
+  color-scheme: dark;
+  --canvas: #101318; --surface: #171C22; --raised: #20262E; --text: #F2F4F6; --secondary: #B2BEC9;
+  --muted: #8794A4; --border: #303944; --control: #667585; --accent: #F5A15C; --deep: #DD7036;
+  --on-accent: #101318; --focus: #84B7F6; --success: #7FD5AC; --kw: #B9A6FF; --str: #A8DDBE; --num: #F1C381;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --wrap: 1120px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--canvas); color: var(--text); font: 16px/1.6 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 6px; }
+code, pre, .mono { font-family: var(--mono); font-variant-ligatures: none; }
+.wrap { width: min(var(--wrap), 100% - 48px); margin-inline: auto; }
+.skip { position: absolute; left: -999px; } .skip:focus { left: 16px; top: 16px; z-index: 20; background: var(--surface); padding: 8px 12px; }
+
+/* The film: one fixed layer behind everything, faint, and faded out toward the reading area. */
+.film { position: fixed; inset: 0; z-index: -2; overflow: hidden; background: var(--canvas); }
+.film video, .film img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .55; }
+.film::after { content: ""; position: absolute; inset: 0;
+  background: radial-gradient(120% 80% at 50% 0%, rgb(16 19 24 / .15), rgb(16 19 24 / .72) 70%), linear-gradient(rgb(16 19 24 / 0) 40%, var(--canvas) 100%); }
+.veil { position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgb(16 19 24 / 0), rgb(16 19 24 / .86) 760px, var(--canvas) 1100px); pointer-events: none; }
+
+header.bar { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  background: rgb(16 19 24 / .62); border-bottom: 1px solid rgb(48 57 68 / .6); }
+.bar .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; font-size: 17px; letter-spacing: -.4px; }
+.brand img { width: 26px; height: 26px; }
+.bar nav { display: flex; gap: 24px; margin-left: auto; font-size: 14px; }
+.bar nav a { color: var(--secondary); text-decoration: none; transition: color .2s; }
+.bar nav a:hover { color: var(--text); }
+.bar .gh { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
+@media (max-width: 720px) { .bar nav a:not(.gh) { display: none; } }
+
+.hero { padding: 96px 0 40px; text-align: center; }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 5px 14px 5px 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: rgb(23 28 34 / .7); color: var(--secondary); font-size: 13px; text-decoration: none; transition: border-color .2s; }
+.eyebrow:hover { border-color: var(--control); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgb(245 161 92 / .6); animation: pulse 2.8s ease-out infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 9px rgb(245 161 92 / 0); } 100% { box-shadow: 0 0 0 0 rgb(245 161 92 / 0); } }
+h1 { margin: 26px auto 0; max-width: 15ch; font-size: clamp(40px, 7vw, 76px); line-height: 1.03; letter-spacing: -.035em; font-weight: 700; text-wrap: balance; }
+h1 em { font-style: normal; background: linear-gradient(100deg, #FFD6A0, var(--accent) 45%, var(--deep)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lede { margin: 22px auto 0; max-width: 60ch; color: var(--secondary); font-size: clamp(16px, 1.6vw, 19px); text-wrap: pretty; }
+.cta { margin-top: 34px; display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+.btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border-radius: 10px; border: 1px solid var(--control);
+  background: rgb(23 28 34 / .7); color: var(--text); font: inherit; font-weight: 600; font-size: 15px; text-decoration: none; cursor: pointer;
+  transition: transform .18s, border-color .18s, background .18s, box-shadow .18s; }
+.btn:hover { transform: translateY(-1px); border-color: var(--secondary); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: 0 8px 30px -8px rgb(245 161 92 / .55); }
+.btn.primary:hover { background: #FFB271; border-color: #FFB271; box-shadow: 0 12px 36px -8px rgb(245 161 92 / .7); }
+.btn svg { width: 18px; height: 18px; flex: none; }
+.under { margin-top: 14px; color: var(--muted); font-size: 13px; }
+.under a { color: var(--secondary); }
+
+/* The app window. It tilts a little toward the pointer, and settles when the pointer leaves. */
+.stage { margin-top: 64px; perspective: 1600px; }
+.window { position: relative; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--surface);
+  box-shadow: 0 40px 120px -30px rgb(0 0 0 / .8), 0 0 0 1px rgb(255 255 255 / .03) inset, 0 -30px 120px -40px rgb(245 161 92 / .28);
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .5s cubic-bezier(.2, .7, .2, 1); will-change: transform; }
+.chrome { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; background: var(--raised); border-bottom: 1px solid var(--border); }
+.chrome i { width: 10px; height: 10px; border-radius: 50%; background: #3a4350; }
+.chrome span { margin-inline: auto; transform: translateX(-24px); color: var(--muted); font-size: 12px; }
+.window img { display: block; width: 100%; height: auto; }
+
+section { padding: 104px 0 0; }
+.kicker { color: var(--accent); font: 500 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+h2 { margin: 14px 0 0; font-size: clamp(28px, 3.6vw, 42px); line-height: 1.12; letter-spacing: -.025em; text-wrap: balance; max-width: 22ch; }
+.sub { margin: 14px 0 0; color: var(--secondary); max-width: 62ch; text-wrap: pretty; }
+
+.grid { margin-top: 44px; display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 900px) { .grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+.card { position: relative; padding: 24px; border: 1px solid var(--border); border-radius: 14px; background: rgb(23 28 34 / .72); overflow: hidden;
+  transition: border-color .25s, transform .25s; }
+.card::before { content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .3s; pointer-events: none;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), rgb(245 161 92 / .10), transparent 60%); }
+.card:hover { border-color: #4a5766; transform: translateY(-2px); } .card:hover::before { opacity: 1; }
+.card svg { width: 22px; height: 22px; color: var(--accent); }
+.card h3 { margin: 16px 0 6px; font-size: 17px; letter-spacing: -.01em; }
+.card p { margin: 0; color: var(--secondary); font-size: 14.5px; }
+
+.sql { margin-top: 44px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; align-items: stretch; }
+@media (max-width: 900px) { .sql { grid-template-columns: 1fr; } }
+.code { margin: 0; padding: 22px 24px; border: 1px solid var(--border); border-radius: 14px; background: rgb(13 16 20 / .85); font-size: 14px; line-height: 1.85; overflow-x: auto; }
+.code .k { color: var(--kw); } .code .s { color: var(--str); } .code .n { color: var(--num); } .code .c { color: var(--muted); }
+.caret { display: inline-block; width: 8px; height: 1.1em; margin-left: 2px; vertical-align: text-bottom; background: var(--accent); animation: blink 1.1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.points { margin: 0; padding: 22px 24px; list-style: none; border: 1px solid var(--border); border-radius: 14px; background: rgb(23 28 34 / .72); display: grid; gap: 14px; align-content: center; }
+.points li { display: grid; grid-template-columns: 20px 1fr; gap: 12px; color: var(--secondary); font-size: 14.5px; }
+.points li::before { content: ""; width: 7px; height: 7px; margin-top: 9px; border-radius: 2px; background: var(--accent); transform: rotate(45deg); }
+.points b { color: var(--text); font-weight: 600; }
+
+.trust { margin-top: 44px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .trust { grid-template-columns: 1fr; } }
+.checks { margin: 0; padding: 8px 24px; list-style: none; border: 1px solid var(--border); border-radius: 14px; background: rgb(23 28 34 / .72); }
+.checks li { display: grid; grid-template-columns: 22px 1fr; gap: 12px; padding: 14px 0; border-bottom: 1px solid rgb(48 57 68 / .6); font-size: 14.5px; color: var(--secondary); }
+.checks li:last-child { border: 0; }
+.checks svg { width: 18px; height: 18px; margin-top: 3px; color: var(--success); }
+.checks b { color: var(--text); font-weight: 600; }
+.badges { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 8px; }
+.badges img { height: 20px; display: block; }
+
+.dl { margin-top: 44px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+@media (max-width: 900px) { .dl { grid-template-columns: 1fr; } }
+.os { padding: 24px; border: 1px solid var(--border); border-radius: 14px; background: rgb(23 28 34 / .72); transition: border-color .25s, box-shadow .25s; }
+.os.here { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 20px 60px -30px rgb(245 161 92 / .5); }
+.os header { display: flex; align-items: center; gap: 10px; }
+.os header svg { width: 22px; height: 22px; }
+.os h3 { margin: 0; font-size: 18px; }
+.os .tag { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: rgb(245 161 92 / .14); color: var(--accent); font-size: 11.5px; font-weight: 600; display: none; }
+.os.here .tag { display: block; }
+.os p { margin: 8px 0 16px; color: var(--muted); font-size: 13.5px; }
+.files { display: grid; gap: 8px; }
+.file { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; text-decoration: none; font-size: 14px;
+  transition: border-color .18s, background .18s; }
+.file:hover { border-color: var(--control); background: var(--raised); }
+.file b { font-weight: 600; } .file span { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
+.file svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+
+.versions { margin-top: 28px; border: 1px solid var(--border); border-radius: 14px; background: rgb(23 28 34 / .72); overflow: hidden; }
+.versions h3 { margin: 0; padding: 16px 24px; font-size: 15px; border-bottom: 1px solid var(--border); display: flex; align-items: baseline; gap: 12px; }
+.versions h3 small { color: var(--muted); font-weight: 400; font-size: 13px; }
+.ver { display: grid; grid-template-columns: 130px 130px 1fr; gap: 16px; align-items: baseline; padding: 14px 24px; border-bottom: 1px solid rgb(48 57 68 / .6); font-size: 14px; }
+.ver:last-child { border: 0; }
+.ver .v { font: 500 14px var(--mono); color: var(--text); text-decoration: none; } .ver .v:hover { color: var(--accent); }
+.ver time { color: var(--muted); font-size: 13px; }
+.ver .links { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.ver .links a { padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; color: var(--secondary); text-decoration: none; font: 12px var(--mono); transition: color .18s, border-color .18s; }
+.ver .links a:hover { color: var(--text); border-color: var(--control); }
+.ver .links a.aux { border-style: dashed; }
+@media (max-width: 720px) { .ver { grid-template-columns: 1fr 1fr; } .ver .links { grid-column: 1 / -1; } }
+.note { margin-top: 18px; color: var(--muted); font-size: 13.5px; max-width: 80ch; }
+.note code { color: var(--secondary); font-size: 12.5px; }
+.verify { margin-top: 16px; }
+
+footer { margin-top: 120px; padding: 32px 0 56px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13.5px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; }
+footer a { color: var(--secondary); text-decoration: none; } footer a:hover { color: var(--text); }
+footer p { margin: 0; flex: 1 1 320px; }
+
+/* Things rise into place once, as they are scrolled to. */
+.rise { opacity: 0; transform: translateY(18px); transition: opacity .7s cubic-bezier(.2, .7, .2, 1), transform .7s cubic-bezier(.2, .7, .2, 1); transition-delay: var(--d, 0s); }
+.rise.in { opacity: 1; transform: none; }
+.no-js .rise { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .rise { opacity: 1; transform: none; transition: none; }
+  .dot, .caret { animation: none; } .window { transition: none; transform: none; }
+  .btn:hover, .card:hover { transform: none; }
+}
+</style>
+</head>
+<body class="no-js">
+<a class="skip" href="#main">Skip to the content</a>
+<div class="film" aria-hidden="true">
+  <video id="film" muted loop playsinline preload="metadata" poster="media/ember-poster.jpg">
+    <source src="media/ember.webm" type="video/webm">
+    <source src="media/ember.mp4" type="video/mp4">
+  </video>
+</div>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="media/emberfield-symbol-color.svg" alt="">emberfield</a>
+    <nav aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#query">Query</a>
+      <a href="#trust">Trust</a>
+      <a href="#download">Download</a>
+      <a class="gh" href="https://github.com/copyleftdev/emberfield-studio">
+        <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        GitHub
+      </a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div id="top" class="hero" style="position:relative">
+  <div class="veil"></div>
+  <div class="wrap">
+    <a class="eyebrow rise" href="#download"><span class="dot"></span><span>Version <span class="mono" data-version>0.1.2</span> · open source · pre-release</span></a>
+    <h1 class="rise" style="--d:.06s">The workbench <em>Firestore</em> never shipped.</h1>
+    <p class="lede rise" style="--d:.12s">Emberfield is a desktop app for Cloud Firestore. Browse collections, read documents with their real types, and query in SQL. Native on Windows, macOS and Linux, written in Rust.</p>
+    <div class="cta rise" style="--d:.18s">
+      <a class="btn primary" id="primary" href="#download">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
+        <span id="primary-text">Download</span>
+      </a>
+      <a class="btn" href="https://github.com/copyleftdev/emberfield-studio">View the source</a>
+    </div>
+    <p class="under rise" style="--d:.22s"><span id="primary-note">Installers for Windows, macOS and Linux.</span> <a href="#download">All downloads</a></p>
+
+    <div class="stage rise" style="--d:.28s">
+      <div class="window" id="window">
+        <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>Emberfield · demo-ember-supply</span></div>
+        <img src="media/tour.gif" width="1000" height="594" alt="Emberfield in use: opening the orders collection, inspecting a document's typed fields, then typing a SQL query that fills in the visual builder and running it.">
+      </div>
+    </div>
+  </div>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <div class="kicker rise">What it does</div>
+    <h2 class="rise">Everything about a database, in one window.</h2>
+    <p class="sub rise">It finds your projects, databases and collections by itself, from the gcloud login or a service account key you add, and from Firestore emulators running on your machine.</p>
+    <div class="grid">
+      <article class="card rise"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+        <h3>Explorer</h3><p>Every collection in a typed grid. Filter, sort and page through it, follow references, and open documents and subcollections in tabs.</p></article>
+      <article class="card rise" style="--d:.06s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
+        <h3>Typed documents</h3><p>Timestamps, references, geopoints, bytes, vectors, nested maps and arrays are shown as what they are, not as flattened text.</p></article>
+      <article class="card rise" style="--d:.12s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4m8-8 4 4-4 4M13.5 5l-3 14"/></svg>
+        <h3>Query Studio</h3><p>Write SQL or build the query by hand; each keeps the other in step. Save queries, watch them live, and export them as SDK code.</p></article>
+      <article class="card rise"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <h3>Read-only by default</h3><p>Every Google Cloud connection opens read-only, and in this version stays that way. Editing is for emulators, as a draft you review before it is written.</p></article>
+      <article class="card rise" style="--d:.06s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v5c0 5 3.4 8 8 9 4.600-1 8-4 8-9V7Z"/><path d="m9 12 2 2 4-4"/></svg>
+        <h3>Your keys stay yours</h3><p>Service account keys go into the operating system's keychain. Requests go to Google's APIs and nowhere else: no telemetry, no update check.</p></article>
+      <article class="card rise" style="--d:.12s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>
+        <h3>Standard and Enterprise</h3><p>Both Firestore editions, with pipeline queries on Enterprise databases. Indexes and an activity log of every run have their own views.</p></article>
+    </div>
+  </div>
+</section>
+
+<section id="query">
+  <div class="wrap">
+    <div class="kicker rise">Query</div>
+    <h2 class="rise">Ask in SQL. Get Firestore's answer.</h2>
+    <p class="sub rise">The query you type is turned into the request Firestore itself would run, so the result is exactly what your application would get.</p>
+    <div class="sql">
+      <pre class="code rise" aria-label="An example query"><span class="c">-- shipped orders over 500.00, largest first</span>
+<span class="k">SELECT</span> * <span class="k">FROM</span> orders
+<span class="k">WHERE</span> status = <span class="s">'shipped'</span>
+  <span class="k">AND</span> total &gt; <span class="n">50000</span>
+<span class="k">ORDER BY</span> total <span class="k">DESC</span>
+<span class="k">LIMIT</span> <span class="n">25</span><span class="caret" aria-hidden="true"></span></pre>
+      <ul class="points rise" style="--d:.08s">
+        <li><span><b>Two ways in.</b> The builder fills itself in as you type SQL, and writes the SQL as you click.</span></li>
+        <li><span><b>Collection groups and aggregates.</b> <code>COUNT</code>, <code>SUM</code> and <code>AVG</code>, array and <code>IN</code> conditions, typed literals.</span></li>
+        <li><span><b>Told before it runs.</b> A note says so when, for example, an ordering leaves out the documents that lack the field.</span></li>
+        <li><span><b>Take it with you.</b> Export any query as SDK code for your application.</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="trust">
+  <div class="wrap">
+    <div class="kicker rise">Trust</div>
+    <h2 class="rise">A tool that holds your credentials should show its work.</h2>
+    <p class="sub rise">Emberfield is open source under MIT or Apache-2.0, and every release can be traced back to the commit it was built from.</p>
+    <div class="trust">
+      <ul class="checks rise">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg><span><b>Signed build provenance.</b> Each installer carries a statement that this repository's workflow built it from the tagged commit.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg><span><b>Checksums and a bill of materials.</b> <code>SHA256SUMS</code> and a CycloneDX list of every crate in the app, with each release.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg><span><b>Audited dependencies.</b> A build fails on any crate with a known vulnerability, before anything is compiled.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg><span><b>Fuzzed and analysed.</b> The SQL parser and the decoders are fuzzed every week, and CodeQL reads every change.</span></li>
+      </ul>
+      <div class="rise" style="--d:.08s">
+        <pre class="code" aria-label="How to verify a download"><span class="c"># the file is the one that was published</span>
+sha256sum -c SHA256SUMS --ignore-missing
+
+<span class="c"># and it was built by this repository's workflow</span>
+gh attestation verify Emberfield_<span data-version>0.1.2</span>_amd64.deb \
+  --repo copyleftdev/emberfield-studio</pre>
+        <div class="badges">
+          <a href="https://scorecard.dev/viewer/?uri=github.com/copyleftdev/emberfield-studio"><img src="https://api.scorecard.dev/projects/github.com/copyleftdev/emberfield-studio/badge" alt="OpenSSF Scorecard" loading="lazy"></a>
+          <a href="https://github.com/copyleftdev/emberfield-studio/actions/workflows/ci.yml"><img src="https://github.com/copyleftdev/emberfield-studio/actions/workflows/ci.yml/badge.svg" alt="CI status" loading="lazy"></a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <div class="kicker rise">Download</div>
+    <h2 class="rise">Get Emberfield <span class="mono" data-version>0.1.2</span></h2>
+    <p class="sub rise">Free, with no account. The installers start at 9 MB.</p>
+    <div class="dl" id="latest">
+      <div class="os rise" data-os="windows">
+        <header><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3Zm8.500-1.200L21 3v8.500h-9.500ZM3 12.500h7.500v7.100L3 18.500Zm8.500 0H21V21l-9.500-1.300Z"/></svg><h3>Windows</h3><span class="tag">Your system</span></header>
+        <p>Windows 10 and 11, 64-bit.</p>
+        <div class="files">
+          <a class="file" data-match="-setup.exe" href="https://github.com/copyleftdev/emberfield-studio/releases/download/v0.1.2/Emberfield_0.1.2_x64-setup.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg><b>Installer</b><span>.exe</span></a>
+          <a class="file" data-match=".msi" href="https://github.com/copyleftdev/emberfield-studio/releases/download/v0.1.2/Emberfield_0.1.2_x64_en-US.msi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg><b>MSI package</b><span>.msi</span></a>
+        </div>
+      </div>
+      <div class="os rise" data-os="mac" style="--d:.06s">
+        <header><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.400 12.600c0-2.300 1.900-3.400 2-3.500-1.100-1.600-2.800-1.800-3.400-1.800-1.400-.1-2.800.9-3.500.9s-1.900-.8-3.100-.8c-1.600 0-3.100.9-3.900 2.400-1.700 2.900-.4 7.200 1.200 9.500.8 1.100 1.700 2.400 3 2.400 1.200-.1 1.600-.8 3.100-.8 1.400 0 1.800.8 3.100.7 1.300 0 2.100-1.100 2.900-2.300.9-1.300 1.300-2.600 1.300-2.700-.100 0-2.700-1-2.700-4ZM14.100 5.700c.600-.800 1.100-1.900 1-3-.900 0-2.100.6-2.800 1.400-.600.700-1.100 1.800-1 2.900 1.100.1 2.100-.500 2.800-1.300Z"/></svg><h3>macOS</h3><span class="tag">Your system</span></header>
+        <p>Apple silicon. There is no Intel build yet.</p>
+        <div class="files">
+          <a class="file" data-match=".dmg" href="https://github.com/copyleftdev/emberfield-studio/releases/download/v0.1.2/Emberfield_0.1.2_aarch64.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg><b>Disk image</b><span>.dmg</span></a>
+        </div>
+      </div>
+      <div class="os rise" data-os="linux" style="--d:.12s">
+        <header><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2.500L7 15m6 0h4"/></svg><h3>Linux</h3><span class="tag">Your system</span></header>
+        <p>x86-64.</p>
+        <div class="files">
+          <a class="file" data-match=".deb" href="https://github.com/copyleftdev/emberfield-studio/releases/download/v0.1.2/Emberfield_0.1.2_amd64.deb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg><b>Debian, Ubuntu</b><span>.deb</span></a>
+          <a class="file" data-match=".rpm" href="https://github.com/copyleftdev/emberfield-studio/releases/download/v0.1.2/Emberfield-0.1.2-1.x86_64.rpm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg><b>Fedora, RHEL</b><span>.rpm</span></a>
+          <a class="file" data-match=".AppImage" href="https://github.com/copyleftdev/emberfield-studio/releases/download/v0.1.2/Emberfield_0.1.2_amd64.AppImage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg><b>Any distribution</b><span>.AppImage</span></a>
+        </div>
+      </div>
+    </div>
+    <p class="note rise">The installers are not yet signed with an Apple or Microsoft certificate, so macOS Gatekeeper and Windows SmartScreen warn before the first start. Until they are, the checksum and the provenance statement above are the way to know a file is genuine.</p>
+
+    <div class="versions rise">
+      <h3>Recent versions <small id="versions-note">from the repository's releases</small></h3>
+      <div id="versions">
+        <div class="ver"><a class="v" href="https://github.com/copyleftdev/emberfield-studio/releases/tag/v0.1.2">v0.1.2</a><time datetime="2026-12-24">24 Dec 2026</time><div class="links"><a href="https://github.com/copyleftdev/emberfield-studio/releases/tag/v0.1.2">all files</a></div></div>
+      </div>
+    </div>
+    <p class="note rise"><a href="https://github.com/copyleftdev/emberfield-studio/releases">Every release on GitHub</a></p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="media/emberfield-symbol-color.svg" alt="">emberfield</a>
+    <p>Open source under MIT or Apache-2.0. Emberfield is an independent project and is not affiliated with Google. Firestore and Google Cloud are trademarks of Google LLC.</p>
+    <a href="https://github.com/copyleftdev/emberfield-studio">Source</a>
+    <a href="https://github.com/copyleftdev/emberfield-studio/blob/main/SECURITY.md">Security</a>
+    <a href="https://github.com/copyleftdev/emberfield-studio/releases">Releases</a>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const REPO = 'copyleftdev/emberfield-studio';
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.body.classList.remove('no-js');
+
+  // The film plays only when motion is welcome and the page is in view.
+  const film = document.getElementById('film');
+  if (!still) {
+    film.playbackRate = 0.75;
+    const play = () => film.play().catch(() => {});
+    play();
+    document.addEventListener('visibilitychange', () => (document.hidden ? film.pause() : play()));
+  }
+
+  // Rise into place, once.
+  const rising = document.querySelectorAll('.rise');
+  if (still || !('IntersectionObserver' in window)) rising.forEach((el) => el.classList.add('in'));
+  else {
+    const seen = new IntersectionObserver((entries) => entries.forEach((e) => {
+      if (e.isIntersecting) { e.target.classList.add('in'); seen.unobserve(e.target); }
+    }), { rootMargin: '0px 0px -8% 0px' });
+    rising.forEach((el) => seen.observe(el));
+  }
+
+  // The window leans a few degrees toward the pointer; cards light up under it.
+  const win = document.getElementById('window');
+  if (!still && matchMedia('(pointer: fine)').matches) {
+    const stage = win.parentElement;
+    stage.addEventListener('pointermove', (e) => {
+      const r = stage.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+      win.style.setProperty('--ry', (x * 5).toFixed(2) + 'deg');
+      win.style.setProperty('--rx', (-y * 4).toFixed(2) + 'deg');
+    });
+    stage.addEventListener('pointerleave', () => { win.style.setProperty('--rx', '0deg'); win.style.setProperty('--ry', '0deg'); });
+    document.querySelectorAll('.card').forEach((card) => card.addEventListener('pointermove', (e) => {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--mx', (e.clientX - r.left) + 'px'); card.style.setProperty('--my', (e.clientY - r.top) + 'px');
+    }));
+  }
+
+  // Which system is this? It decides the main button and which card is marked.
+  const ua = navigator.userAgent, platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+  const os = /Win/i.test(platform) || /Windows/i.test(ua) ? 'windows'
+    : /Mac/i.test(platform) && !/iPhone|iPad/i.test(ua) ? 'mac'
+    : /Linux|X11/i.test(platform) && !/Android/i.test(ua) ? 'linux' : null;
+  const names = { windows: 'Windows', mac: 'macOS', linux: 'Linux' };
+  const first = { windows: '-setup.exe', mac: '.dmg', linux: '.AppImage' };
+  const primary = document.getElementById('primary'), primaryText = document.getElementById('primary-text'), note = document.getElementById('primary-note');
+  const aim = () => {
+    if (!os) return;
+    const card = document.querySelector(`.os[data-os="${os}"]`);
+    card.classList.add('here');
+    const link = card.querySelector(`[data-match="${first[os]}"]`);
+    primary.href = link.href; primaryText.textContent = 'Download for ' + names[os];
+    note.textContent = os === 'mac' ? 'Apple silicon disk image.' : os === 'linux' ? 'AppImage for x86-64; .deb and .rpm below.' : '64-bit installer.';
+  };
+  aim();
+
+  // The releases, asked of GitHub when the page opens. Without an answer the page keeps the
+  // links it was published with.
+  const size = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+  const label = (name) => /-setup\.exe$/.test(name) ? '.exe' : (name.match(/\.(msi|dmg|deb|rpm|AppImage)$/) || [])[0];
+  const date = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const el = (tag, props, kids) => { const n = Object.assign(document.createElement(tag), props || {}); (kids || []).forEach((k) => n.append(k)); return n; };
+  fetch(`https://api.github.com/repos/${REPO}/releases?per_page=8`, { headers: { Accept: 'application/vnd.github+json' } })
+    .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+    .then((all) => {
+      const releases = all.filter((r) => !r.draft && r.assets.some((a) => label(a.name)));
+      if (!releases.length) return;
+      const latest = releases[0], version = latest.tag_name.replace(/^v/, '');
+      document.querySelectorAll('[data-version]').forEach((n) => (n.textContent = version));
+      document.querySelectorAll('#latest .file').forEach((a) => {
+        const asset = latest.assets.find((x) => x.name.endsWith(a.dataset.match));
+        if (!asset) { a.remove(); return; }
+        a.href = asset.browser_download_url;
+        a.querySelector('span').textContent = label(asset.name) + ' · ' + size(asset.size);
+      });
+      aim();
+      const list = document.getElementById('versions'); list.replaceChildren();
+      releases.forEach((r) => {
+        const links = el('div', { className: 'links' });
+        r.assets.filter((a) => label(a.name)).forEach((a) => links.append(el('a', { href: a.browser_download_url, textContent: label(a.name), title: a.name + ' · ' + size(a.size) })));
+        r.assets.filter((a) => /SHA256SUMS|\.cdx\.json$|\.intoto\.jsonl$/.test(a.name)).forEach((a) => links.append(el('a', { className: 'aux', href: a.browser_download_url, title: a.name,
+          textContent: /SHA256/.test(a.name) ? 'checksums' : /cdx/.test(a.name) ? 'bill of materials' : 'provenance' })));
+        list.append(el('div', { className: 'ver' }, [
+          el('a', { className: 'v', href: r.html_url, textContent: r.tag_name }),
+          el('time', { dateTime: r.published_at, textContent: date(r.published_at) }), links ]));
+      });
+    })
+    .catch(() => { document.getElementById('versions-note').textContent = 'could not be read just now; the link below lists them all'; });
+})();
+</script>
+</body>
+</html>

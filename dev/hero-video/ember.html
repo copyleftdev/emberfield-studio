@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- The background film of the website (site/media/ember.*), drawn one frame at a time so it
+     can be rendered again exactly: `draw(f)` paints frame f of FRAMES, and the last frame leads
+     back into the first. How the frames become a film is at the end of this file. -->
+<meta charset="utf-8">
+<style>html,body{margin:0;background:#101318}canvas{display:block}</style>
+<canvas id="c" width="1280" height="720"></canvas>
+<script>
+const W = 1280, H = 720, FRAMES = 240, TAU = Math.PI * 2;
+const ctx = document.getElementById('c').getContext('2d');
+// A small fixed generator, so every render places the embers the same.
+let seed = 20261223;
+const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+const embers = Array.from({ length: 110 }, () => ({
+  x: rnd() * W, y: rnd() * (H + 80), laps: 1 + Math.floor(rnd() * 2),
+  sway: 8 + rnd() * 26, swayTurns: 1 + Math.floor(rnd() * 3), phase: rnd() * TAU,
+  size: 0.8 + rnd() * rnd() * 3.4, glow: 0.25 + rnd() * 0.75, flicker: 2 + Math.floor(rnd() * 5),
+  hot: rnd(),
+}));
+function field(t) {
+  // The field: rows of points receding to a horizon, with a slow swell passing through them.
+  const horizon = H * 0.56;
+  for (let row = 0; row < 26; row++) {
+    const depth = row / 25, y = horizon + Math.pow(depth, 1.9) * (H - horizon + 40);
+    const spread = 0.35 + depth * 1.5, step = 46 * spread;
+    for (let col = -40; col <= 40; col++) {
+      const x = W / 2 + col * step;
+      if (x < -10 || x > W + 10) continue;
+      const swell = Math.sin(TAU * t - row * 0.42 + Math.abs(col) * 0.16);
+      const lift = Math.sin(TAU * t * 2 + col * 0.5 + row * 0.9);
+      const a = (0.05 + 0.20 * depth) * (0.55 + 0.45 * swell);
+      const r = (0.6 + depth * 1.5) * (1 + 0.25 * lift);
+      ctx.fillStyle = swell > 0.55 ? `rgba(245,161,92,${a * 1.5})` : `rgba(135,148,164,${a})`;
+      ctx.beginPath(); ctx.arc(x, y - swell * 3 * depth, r, 0, TAU); ctx.fill();
+    }
+  }
+}
+function draw(f) {
+  const t = (f % FRAMES) / FRAMES;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#101318'; ctx.fillRect(0, 0, W, H);
+  const warm = ctx.createRadialGradient(W * 0.5, H * 1.05, 40, W * 0.5, H * 1.05, H * 0.95);
+  warm.addColorStop(0, `rgba(200,80,42,${0.20 + 0.04 * Math.sin(TAU * t)})`); warm.addColorStop(1, 'rgba(200,80,42,0)');
+  ctx.fillStyle = warm; ctx.fillRect(0, 0, W, H);
+  field(t);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const e of embers) {
+    const span = H + 80;
+    const y = (((e.y - e.laps * span * t) % span) + span) % span - 40;
+    const x = e.x + e.sway * Math.sin(TAU * e.swayTurns * t + e.phase);
+    const life = Math.min(1, (y + 40) / 260) * Math.min(1, (span - 40 - y) / 120);
+    const a = e.glow * life * (0.7 + 0.3 * Math.sin(TAU * e.flicker * t + e.phase));
+    const R = e.size * 7;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, R);
+    const core = e.hot > 0.7 ? '255,214,160' : '245,161,92';
+    g.addColorStop(0, `rgba(${core},${a})`); g.addColorStop(0.18, `rgba(245,140,70,${a * 0.5})`); g.addColorStop(1, 'rgba(200,80,42,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R, 0, TAU); ctx.fill();
+  }
+}
+draw(0);
+</script>
+<!-- To render: serve this folder, call draw(f) for f = 0..239 taking a 1280x720 picture of each
+     (NNN.png), then:
+       ffmpeg -framerate 24 -i %03d.png -c:v libvpx-vp9 -crf 38 -b:v 0 -an ember.webm
+       ffmpeg -framerate 24 -i %03d.png -c:v libx264 -preset slow -crf 27 -pix_fmt yuv420p -movflags +faststart -an ember.mp4 -->
