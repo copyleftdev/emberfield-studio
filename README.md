@@ -105,3 +105,8 @@ specification and brand kit.
 
 The lint wall (`Cargo.toml`, `clippy.toml`) holds the code to the Power of Ten and TigerStyle: no
 recursion, no `unwrap` outside tests, functions of at most 70 lines, bounded loops.
+
+## Licence
+
+Licensed under either of the Apache License, Version 2.0 (`LICENSE-APACHE`) or the MIT licence
+(`LICENSE-MIT`), at your option.
