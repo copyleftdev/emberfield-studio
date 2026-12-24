@@ -116,6 +116,8 @@ pub enum Request {
     },
     /// The composite indexes of the live connection's database. Definitions only.
     ListIndexes,
+    /// What the live connection's credential may do in its project.
+    Access,
     /// The queries saved for the live connection's database.
     ListQueries,
     /// Save a query under a name, replacing one of the same name. Nothing is sent to Firestore.
@@ -198,6 +200,13 @@ pub enum Request {
         /// results start after it. `None` for the first page.
         #[serde(default)]
         after: Option<Document>,
+        /// Which of the database's query interfaces runs it.
+        #[serde(default)]
+        engine: Engine,
+        /// For the next page of a pipeline run, which has no cursor: how many full pages came
+        /// before. The results start `pages_before × default_limit` in.
+        #[serde(default)]
+        pages_before: u32,
     },
     /// How much this app keeps on this computer: recent databases, kept drafts, saved queries.
     LocalData,
@@ -288,6 +297,8 @@ pub enum Response {
     Draft(Option<SavedDraft>),
     /// The answer to [`Request::ListIndexes`].
     Indexes(IndexList),
+    /// The answer to [`Request::Access`].
+    Access(Access),
     /// The answer to [`Request::ScanProjects`].
     ProjectScan(ProjectScan),
     /// The answer to [`Request::ListTree`].
@@ -533,6 +544,18 @@ pub struct DatabaseInfo {
     pub location: String,
 }
 
+/// The interface a query is run through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Engine {
+    /// The core query interface, which every database has. It needs an index for most queries
+    /// with more than one condition.
+    #[default]
+    Core,
+    /// The pipeline interface of an Enterprise edition database. It needs no index.
+    Pipeline,
+}
+
 /// A database's edition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -586,6 +609,24 @@ pub struct IndexInfo {
     pub state: String,
     /// Its fields, in index order.
     pub fields: Vec<IndexField>,
+}
+
+/// What a credential may do in its project: the answer to [`Request::Access`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Access {
+    /// Whether permissions are checked at all: an emulator checks none, and `items` is empty.
+    pub checked: bool,
+    /// Each permission asked about, in a fixed order, and whether it is held.
+    pub items: Vec<Permission>,
+}
+
+/// One IAM permission and whether the credential holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Permission {
+    /// Its name, such as `datastore.entities.get`.
+    pub name: String,
+    /// Whether the credential holds it on the project.
+    pub held: bool,
 }
 
 /// The answer to [`Request::ListIndexes`].
@@ -698,6 +739,171 @@ pub const LIMIT_CHOICES: [i32; 5] = [50, 25, 100, 250, 500];
 /// The limit put on a query that names none, unless the person chose another.
 pub const DEFAULT_LIMIT: i32 = 50;
 
+/// The key of a shortcut, pressed with Ctrl (⌘ on a Mac).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyName {
+    /// The Enter key.
+    Enter,
+    /// A letter or a digit, lower case.
+    Char(char),
+}
+
+/// A shortcut: Ctrl (⌘ on a Mac), Shift or not, and one key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chord {
+    /// The key.
+    pub key: KeyName,
+    /// Whether Shift is held too.
+    pub shift: bool,
+}
+
+impl Chord {
+    /// Ctrl and a key, without Shift.
+    #[must_use]
+    pub const fn plain(key: KeyName) -> Self {
+        Self { key, shift: false }
+    }
+}
+
+/// What a shortcut does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Command {
+    /// Open the command palette.
+    Palette,
+    /// Run the query.
+    Run,
+    /// In a draft: review the changes.
+    Review,
+    /// In a draft: undo the last edit.
+    Undo,
+    /// In a draft: redo.
+    Redo,
+    /// In a draft: redo, the second shortcut.
+    RedoAlt,
+}
+
+impl Command {
+    /// Every command that has a shortcut the user can change.
+    pub const ALL: [Self; 6] = [
+        Self::Palette,
+        Self::Run,
+        Self::Review,
+        Self::Undo,
+        Self::Redo,
+        Self::RedoAlt,
+    ];
+
+    /// What the command does, for the list of shortcuts.
+    #[must_use]
+    pub const fn what(self) -> &'static str {
+        match self {
+            Self::Palette => "Command palette",
+            Self::Run => "Run the query",
+            Self::Review => "In a draft: review the changes",
+            Self::Undo => "In a draft: undo the last edit",
+            Self::Redo | Self::RedoAlt => "In a draft: redo",
+        }
+    }
+}
+
+/// The shortcuts the user can change. A field a saved record does not have takes its default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keys {
+    /// Open the command palette.
+    pub palette: Chord,
+    /// Run the query.
+    pub run: Chord,
+    /// Review a draft's changes.
+    pub review: Chord,
+    /// Undo in a draft.
+    pub undo: Chord,
+    /// Redo in a draft.
+    pub redo: Chord,
+    /// Redo in a draft, the second shortcut.
+    pub redo_alt: Chord,
+}
+
+impl Default for Keys {
+    fn default() -> Self {
+        Self {
+            palette: Chord::plain(KeyName::Char('k')),
+            run: Chord::plain(KeyName::Enter),
+            review: Chord::plain(KeyName::Char('s')),
+            undo: Chord::plain(KeyName::Char('z')),
+            redo: Chord {
+                key: KeyName::Char('z'),
+                shift: true,
+            },
+            redo_alt: Chord::plain(KeyName::Char('y')),
+        }
+    }
+}
+
+impl Keys {
+    /// The shortcut for a command.
+    #[must_use]
+    pub const fn of(&self, command: Command) -> Chord {
+        match command {
+            Command::Palette => self.palette,
+            Command::Run => self.run,
+            Command::Review => self.review,
+            Command::Undo => self.undo,
+            Command::Redo => self.redo,
+            Command::RedoAlt => self.redo_alt,
+        }
+    }
+
+    /// Give a command another shortcut.
+    pub const fn set(&mut self, command: Command, chord: Chord) {
+        match command {
+            Command::Palette => self.palette = chord,
+            Command::Run => self.run = chord,
+            Command::Review => self.review = chord,
+            Command::Undo => self.undo = chord,
+            Command::Redo => self.redo = chord,
+            Command::RedoAlt => self.redo_alt = chord,
+        }
+    }
+
+    /// Why these shortcuts cannot be used, if they cannot: a key that is not a letter, a digit
+    /// or Enter; a shortcut the text boxes need (copy, cut, paste, select all); or one shortcut
+    /// given to two commands.
+    #[must_use]
+    pub fn problem(&self) -> Option<String> {
+        for (at, command) in Command::ALL.iter().enumerate() {
+            let chord = self.of(*command);
+            if let KeyName::Char(key) = chord.key {
+                if !(key.is_ascii_lowercase() || key.is_ascii_digit()) {
+                    return Some(
+                        "A shortcut is Ctrl or ⌘ with a letter, a digit or Enter.".to_owned(),
+                    );
+                }
+                if !chord.shift && matches!(key, 'c' | 'x' | 'v' | 'a') {
+                    return Some(
+                        "That one is copy, cut, paste or select all, which text boxes need."
+                            .to_owned(),
+                    );
+                }
+            }
+            let taken = Command::ALL
+                .iter()
+                .skip(at.saturating_add(1))
+                .find(|other| self.of(**other) == chord);
+            if let Some(other) = taken {
+                return Some(format!(
+                    "\"{}\" and \"{}\" would have the same shortcut.",
+                    command.what(),
+                    other.what()
+                ));
+            }
+        }
+        None
+    }
+}
+
 /// Preferences, saved by the shell. A field a saved record does not have takes its default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -714,6 +920,8 @@ pub struct Prefs {
     /// Whether the activity log leaves values out and keeps only where a write was and the
     /// type of what it changed.
     pub redact_log: bool,
+    /// The shortcuts the user can change.
+    pub keys: Keys,
 }
 
 impl Default for Prefs {
@@ -724,6 +932,7 @@ impl Default for Prefs {
             default_limit: DEFAULT_LIMIT,
             typed_confirm: true,
             redact_log: false,
+            keys: Keys::default(),
         }
     }
 }
@@ -793,6 +1002,9 @@ pub struct Page {
 pub struct QueryResult {
     /// The query text that ran.
     pub sql: String,
+    /// The interface it ran through.
+    #[serde(default)]
+    pub engine: Engine,
     /// The documents, in the server's order. Empty for an aggregation.
     pub documents: Vec<Document>,
     /// The aggregate values by alias, as `google.firestore.v1.Value` JSON, for an aggregation.

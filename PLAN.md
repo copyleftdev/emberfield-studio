@@ -23,7 +23,7 @@ project, [M] measured here.
 | Explorer and queries | The explorer has a toolbar of server filters and sortable headers, held as a draft until run; SQL text lives in Query Studio | From the design reference. The explorer still sends a query built by `ef-query`, so one engine serves both |
 | Credentials | gcloud application-default credentials and service account keys. No Google sign-in of the app's own | Owner decision 2026-12-22: "this is for GCP and service keys". The browser sign-in that was built the same day was removed; it also needed an OAuth client and Google's verification |
 | Discovery | Projects, databases and collections are listed for the person; gcloud's configured project is the first choice | Owner decision 2026-12-22 |
-| Enterprise edition | In scope in full: pipelines and the extra types | Owner decision 2026-12-22; not built yet, the edition is detected and shown |
+| Enterprise edition | In scope in full: pipelines and the extra types | Owner decision 2026-12-22. Built 2026-12-23: a Query Studio query runs as a pipeline, proven on the emulator. Not built: the extra types, a pipeline language of its own |
 | Jev | Optional, off by default, behind a cargo feature and a setting | See "Jev" below |
 
 Still open (owner):
@@ -88,7 +88,8 @@ From Google's documentation and the protos, checked 2026-12-22. Full notes with 
 - Data Access audit logs are off by default [P]. The Activity screen shows the app's own history and
   says that it is not an audit log.
 
-Measured against the local emulator (firebase-tools 14.26.0, emulator jar 1.19.8) [M]:
+Measured against the local emulator (firebase-tools 14.26.0, emulator jar 1.19.8; the emulator is
+now 1.23.0, see "Closed 2026-12-23, later") [M]:
 
 | Probe | Result |
 |---|---|
@@ -200,7 +201,7 @@ Built and checked:
   document; the emulator reports nothing.
 
 Not built: paging with cursors, a visual builder, saved queries and history, the missing-index
-remedy, pipelines for Enterprise databases.
+remedy. (Pipelines: see "Closed 2026-12-23, later".)
 
 ### Redesign to the reference prototype: first slice built 2026-12-23
 
@@ -742,17 +743,83 @@ the editor the select-all chord as a key event.
     found the write not applied and the draft intact. `make check` passes (111 tests);
     `make desktop-check` 3 of 3.
 
+Closed 2026-12-23:
+
+- **Shortcuts can be changed.** Settings, Keyboard: Change, then the new keys (Ctrl or ⌘, Shift
+  if wanted, a letter, a digit or Enter). Six commands: palette, run, review, undo, and redo
+  twice. Refused: one shortcut for two commands, and copy, cut, paste and select all. Kept in
+  the preferences record; the query editor is told which key runs the query, so its bundle no
+  longer hard-codes Ctrl Enter. Walked in the browser: Ctrl R ran a query and Ctrl Enter then
+  did not; the refusals; Esc; Reset. The walk found a crash (leaving Settings with a Change
+  button in focus aborted the interface), fixed.
+- **What the credential may do.** Settings, Connections lists eight Firestore permissions and
+  whether the credential holds each (`TestIamPermissions` on the project). An emulator says it
+  checks none. Against real Google with the dev key [M]: the call answered, 8 of 8 held. The
+  list is about the project; it says so, and that a Google connection stays read-only anyway.
+- **Indexes against a real database.** Measured with the dev key, names never read [M]: 114
+  composite indexes over 40 collections, all `READY` and collection-scoped, 3 to 8 fields each
+  (the last always `__name__`), modes `ASCENDING` and `DESCENDING` only, no field without a
+  path. The stand-in Google now has a project of that shape with invented names; the page drew
+  its 114 rows in 115 ms with no sideways scroll and the filter worked. Not seen with real
+  names on screen: that takes the owner looking.
+
 Still open:
 
-- Jev itself: where it would be used is settled under "Jev" below; nothing is built, and any
-  live call spends the owner's TypeSafe key, so it waits to be asked for.
-- The shortcuts are fixed; there is no remapping.
-- Indexes against a real database beyond a count.
+- Jev: two uses were tested with real calls and neither passed (see "Jev" below).
+- Enterprise: the extra value types, the server's cost report for a pipeline run
+  (`explain_stats`), a pipeline language of its own (stages a SQL query cannot say), and a
+  collection group under one document as a pipeline. See below for what is built.
+
+Closed 2026-12-23, later:
+
+- **The emulator is upgraded and pinned.** The Firebase CLI is a pinned dependency in
+  `dev/emulator` (firebase-tools 16.0.1, emulator 1.23.0, Java 25), no longer whatever is
+  installed globally. `make enterprise-emulator` starts a second emulator in Enterprise
+  edition on 127.0.0.1:8696, and `make check` runs against both. **Pass**: [M] the 117 tests
+  that passed on 1.19.8 pass on 1.23.0.
+  One bug of ours showed up: a CLI that is killed leaves its `hub-<project>.json` behind, and
+  the next emulator on the same port was then reported under the dead one's project. A hub
+  file is now believed only when the live hub answers with the version and process ID the file
+  records.
+- **A query runs as a pipeline on an Enterprise edition database.** `ef-gcp::pipeline` turns the
+  parsed query into `ExecutePipeline` stages (`collection` or `collection_group`, `where`,
+  `sort`, `offset`, `limit`, `select`, `aggregate`). The generated client has the call; an
+  earlier note here said it did not, which was wrong. Every stage and function name was run
+  against the emulator before it was written down. Query Studio shows a "Core query /
+  Pipeline" choice beside Run when the database's edition is Enterprise; an emulator's edition
+  is found at connect by asking it to run a pipeline over nothing. Run details say which
+  interface ran. Read-only.
+  The gate, set before the work: the pipeline answers what the core query answers. **Pass**:
+  [M] `make pipediff` makes queries from the sample data itself (every field of 56 collections,
+  subcollections and collection groups, with values the documents hold, through every
+  comparison, order, join, aggregate and projection) and runs each as a core query on the
+  Standard emulator and as a pipeline on the Enterprise one: 17,267 queries, 17,049 with the
+  same documents, field values and order, 218 refused by the core interface and left out, 0
+  different. 48 fixed queries are compared the same way in `make check`.
+  What the comparison found on the way, each now handled and in the fixed tests:
+  - A core query answers only with documents that hold every field it orders by, and a field
+    compared with `<`, `>`, `!=`, `NOT IN` is ordered by even when the comparison is one side
+    of an `OR`. A pipeline keeps those documents unless told not to.
+  - A core aggregation counts only documents that hold every summed or averaged field, and its
+    sum of nothing is 0; a pipeline's is null.
+  - A pipeline refuses `SELECT a, a.b`, and for `SELECT a.b` answers `a: {}` where a core
+    field mask leaves `a` out.
+  Limits, all stated in the interface or refused with a reason:
+  - A pipeline has no cursor, so later pages are counted (`offset`): a write between two pages
+    can repeat or skip a row. Core pages still continue from a document.
+  - Live does not watch a pipeline run: the listener is the core interface's.
+  - The cost report is not asked for on a pipeline run; nothing is estimated.
+  - A collection group under one document is refused: emulator 1.23.0 ignores the ancestor.
+  - The pipeline mirrors the core query, quirks included. That is what makes it provable; it
+    also means none of what only pipelines can do is offered yet.
+  **Not proven**: no real Enterprise database was used (creating one is the owner's call: one
+  free database a project, 50,000 read units a day [P]). The emulator is the only witness, and
+  the emulator is not the server.
 
 Not proven: nothing here ran against real Google, so production limits (index entries per
-document, request size) are untested; the emulator accepted every document. One emulator
-serves one detected project, so `make check` expects the emulator started by `make emulator`
-and one service test fails under `make sample-emulator`.
+document, request size) are untested; the emulator accepted every document. `make check` expects the emulator started by `make emulator` (project `demo-emberfield`) and
+the one started by `make enterprise-emulator`; one service test fails under
+`make sample-emulator`.
 
 ### M4 Editing
 

@@ -58,6 +58,12 @@ fn facts(loaded: &Loaded) -> impl IntoView + use<> {
         Some(limit) => format!("{limit}, the page size"),
         None => "none".to_owned(),
     };
+    let pipeline = loaded.engine == ef_api::Engine::Pipeline;
+    let interface = if pipeline {
+        "Pipeline (Enterprise edition). No index is needed. Later pages are counted, not continued from a document: a write between two pages can repeat or skip a row."
+    } else {
+        "Core query"
+    };
     let (reads, served, server_time) = match &loaded.stats {
         Some(stats) => (
             format!("{} billed, reported by Firestore", stats.read_operations),
@@ -71,6 +77,11 @@ fn facts(loaded: &Loaded) -> impl IntoView + use<> {
                 |micros| format!("{} ms", micros / 1000),
             ),
         ),
+        None if pipeline => (
+            "not asked for on a pipeline run yet. No estimate is shown.".to_owned(),
+            "a pipeline: no index is named".to_owned(),
+            "not reported".to_owned(),
+        ),
         None => (
             "not reported. No estimate is shown.".to_owned(),
             "not reported".to_owned(),
@@ -80,6 +91,7 @@ fn facts(loaded: &Loaded) -> impl IntoView + use<> {
     view! {
         <dl class="rd-facts" id="run-facts">
             {fact("Executed query", loaded.sql.clone())}
+            {fact("Run as", interface.to_owned())}
             {fact("Limit sent", limit)}
             {fact("Returned", if loaded.aggregate {
                 "one row of aggregate values".to_owned()

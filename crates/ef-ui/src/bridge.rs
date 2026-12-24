@@ -75,6 +75,10 @@ export function hold_widths(wrap, key) {
   table.dataset.held = key;
 }
 export function is_mac() { return /Mac|iPhone|iPad/.test(navigator.platform || ''); }
+export function set_run_chord(key, shift) {
+  globalThis.emberfieldIsRun = (e) =>
+    (e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey === shift && e.key.toLowerCase() === key;
+}
 export function move_focus(container_id, delta) {
   const box = document.getElementById(container_id);
   if (!box) { return; }
@@ -107,6 +111,9 @@ extern "C" {
     /// changes; an empty key lets them follow their content again. A held column cuts a longer
     /// value with an ellipsis.
     pub fn hold_widths(wrap: &leptos::web_sys::Element, key: &str);
+    /// Tell the query editor which key press runs the query: Ctrl or ⌘, Shift or not, and
+    /// `key` (`enter`, or a lower-case letter or digit).
+    pub fn set_run_chord(key: &str, shift: bool);
     /// Whether this is an Apple platform, where the command key is the shortcut modifier.
     pub fn is_mac() -> bool;
     /// Move focus `delta` items along the `[data-roving]` elements inside a container.

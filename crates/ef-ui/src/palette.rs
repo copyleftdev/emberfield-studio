@@ -229,10 +229,8 @@ pub(crate) fn Palette() -> impl IntoView {
     }
 }
 
-/// What the keys do: every shortcut the app listens for.
-pub(crate) const KEYS: [(&str, &str); 12] = [
-    ("⌘/Ctrl K", "Command palette"),
-    ("⌘/Ctrl Enter", "Run the query"),
+/// The shortcuts that are not the user's to change: they belong to the control in focus.
+pub(crate) const FIXED_KEYS: [(&str, &str); 6] = [
     (
         "↑ ↓ Home End",
         "Move through rows, collections and palette entries",
@@ -243,24 +241,34 @@ pub(crate) const KEYS: [(&str, &str); 12] = [
     ),
     ("Space", "Tick or clear the row"),
     ("Shift + header click", "Add a field to the sort"),
-    ("⌘/Ctrl S", "In a draft: review the changes"),
-    ("⌘/Ctrl Z", "In a draft: undo the last edit"),
-    ("⌘/Ctrl Shift Z", "In a draft: redo"),
-    ("⌘/Ctrl Y", "In a draft: redo"),
     ("Enter", "In a value box: apply; Shift Enter adds a line"),
     ("Esc", "Close a dialog"),
 ];
 
+/// Every shortcut the app listens for, as it is set now.
+pub(crate) fn key_rows(keys: ef_api::Keys) -> Vec<(String, &'static str)> {
+    ef_api::Command::ALL
+        .iter()
+        .map(|command| (crate::keys::label(keys.of(*command)), command.what()))
+        .chain(
+            FIXED_KEYS
+                .iter()
+                .map(|(keys, what)| ((*keys).to_owned(), *what)),
+        )
+        .collect()
+}
+
 /// What the keys do.
 #[component]
 pub(crate) fn Shortcuts() -> impl IntoView {
+    let app = expect_context::<App>();
     view! {
         <dialog id=SHORTCUTS aria-labelledby="shortcuts-title">
             <div class="dlg-body">
                 <h2 id="shortcuts-title">"Keyboard shortcuts"</h2>
                 <table>
                     <tbody>
-                        {KEYS.into_iter().map(|(keys, what)| view! {
+                        {move || key_rows(app.keys()).into_iter().map(|(keys, what)| view! {
                             <tr><td><kbd>{keys}</kbd></td><td>{what}</td></tr>
                         }).collect_view()}
                     </tbody>

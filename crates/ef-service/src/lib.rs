@@ -16,8 +16,8 @@ mod watch;
 mod workspace;
 
 use ef_api::{
-    ApiError, Collections, Connection, Document, Environment, ErrorKind, Page, Prefs, Recent,
-    Request, Response, Status,
+    ApiError, Collections, Connection, Document, Edition, Engine, Environment, ErrorKind, Page,
+    Prefs, Recent, Request, Response, Status,
 };
 use ef_gcp::{Client, Endpoints, Failure, Target};
 use ef_store::Store;
@@ -141,6 +141,35 @@ pub(crate) fn store_error(error: &ef_store::StoreError) -> Response {
     Response::error(ErrorKind::Other, error.to_string())
 }
 
+/// Where a later page of a pipeline run starts: pages of a pipeline are counted, not continued
+/// from a document. `None` when the count does not fit.
+fn pipeline_skip(pages_before: u32, default_limit: i32) -> Option<i32> {
+    i32::try_from(pages_before)
+        .ok()
+        .and_then(|pages| pages.checked_mul(default_limit))
+}
+
+fn query_answer(sql: String, engine: Engine, run: ef_gcp::QueryRun, target: &Target) -> Response {
+    Response::Query(ef_api::QueryResult {
+        sql,
+        engine,
+        documents: run
+            .documents
+            .into_iter()
+            .map(|document| wire_document(target, document))
+            .collect(),
+        aggregates: run.aggregates.as_ref().map(ef_value::encode_fields),
+        limit: run.limit,
+        read_time: run.read_time.map(|t| t.to_string()),
+        stats: run.stats.map(|stats| ef_api::QueryStats {
+            read_operations: stats.read_operations,
+            results_returned: stats.results_returned,
+            execution_micros: stats.execution_micros,
+            indexes_used: stats.indexes_used,
+        }),
+    })
+}
+
 fn gcp_error(error: &ef_gcp::Error) -> Response {
     Response::Error(gcp_api_error(error))
 }
@@ -174,7 +203,7 @@ fn not_an_emulator(error: &ef_gcp::Error) -> Response {
 
 fn gcp_api_error(error: &ef_gcp::Error) -> ApiError {
     let kind = match error {
-        ef_gcp::Error::Endpoint(_) => ErrorKind::Invalid,
+        ef_gcp::Error::Endpoint(_) | ef_gcp::Error::Unsupported(_) => ErrorKind::Invalid,
         ef_gcp::Error::Connect(_) => ErrorKind::Unreachable,
         ef_gcp::Error::Convert(_) => ErrorKind::Other,
         ef_gcp::Error::Credential(_) => ErrorKind::Unauthenticated,
@@ -316,6 +345,7 @@ impl Service {
             Request::GetDocuments { paths } => self.get_documents(&paths).await,
             Request::BulkWrite { items } => self.bulk_write(items).await,
             request @ (Request::ListIndexes
+            | Request::Access
             | Request::ScanProjects { .. }
             | Request::ListTree { .. }
             | Request::ListMissing { .. }
@@ -330,11 +360,7 @@ impl Service {
             | Request::SaveDraft { .. }
             | Request::LoadDraft { .. }
             | Request::DropDraft { .. }) => self.workspace(request).await,
-            Request::RunQuery {
-                sql,
-                default_limit,
-                after,
-            } => self.run_query(sql, default_limit, after).await,
+            run @ Request::RunQuery { .. } => self.run_query(run).await,
             Request::SetPrefs { prefs } => self.set_prefs(prefs).await,
             Request::LocalData => self.local_data().await,
             Request::ClearLocal { what } => self.clear_local(what).await,
@@ -390,6 +416,9 @@ impl Service {
         if !ef_api::LIMIT_CHOICES.contains(&prefs.default_limit) {
             return Response::error(ErrorKind::Invalid, "That is not one of the limits offered.");
         }
+        if let Some(problem) = prefs.keys.problem() {
+            return Response::error(ErrorKind::Invalid, &problem);
+        }
         let text = serde_json::to_string(&prefs).unwrap_or_default();
         match self.state.lock().await.store.set_setting(PREFS_KEY, &text) {
             Ok(()) => Response::Done,
@@ -416,6 +445,15 @@ impl Service {
         if let Err(error) = client.list_collection_ids(None, None).await {
             return not_an_emulator(&error);
         }
+        // An emulator has no list of databases to read the edition from: ask it to run a
+        // pipeline over nothing, and believe what it answers.
+        let edition = client.runs_pipelines().await.map(|runs| {
+            if runs {
+                Edition::Enterprise
+            } else {
+                Edition::Standard
+            }
+        });
         let connection = Connection {
             project: target.project,
             database: target.database,
@@ -424,7 +462,7 @@ impl Service {
             read_only: false,
             endpoint: host.trim().to_owned(),
             account: None,
-            edition: None,
+            edition,
         };
         {
             let mut state = self.state.lock().await;
@@ -487,12 +525,17 @@ impl Service {
         }
     }
 
-    async fn run_query(
-        &self,
-        sql: String,
-        default_limit: i32,
-        after: Option<Document>,
-    ) -> Response {
+    async fn run_query(&self, request: Request) -> Response {
+        let Request::RunQuery {
+            sql,
+            default_limit,
+            after,
+            engine,
+            pages_before,
+        } = request
+        else {
+            return Response::error(ErrorKind::Invalid, "Not a query run.");
+        };
         if default_limit < 1 {
             return Response::error(ErrorKind::Invalid, "The limit must be at least 1.");
         }
@@ -523,34 +566,24 @@ impl Service {
             Some(Ok(last)) => Some(last),
             None => None,
         };
-        let run = match client
-            .run_after(&query, default_limit, after.as_ref())
-            .await
-        {
-            Ok(run) => run,
-            Err(ef_gcp::Error::Endpoint(message)) if after.is_some() => {
-                return Response::error(ErrorKind::Invalid, message);
+        let run = match engine {
+            Engine::Core => {
+                client
+                    .run_after(&query, default_limit, after.as_ref())
+                    .await
             }
-            Err(error) => return gcp_error(&error),
+            Engine::Pipeline => match pipeline_skip(pages_before, default_limit) {
+                Some(skip) => client.run_pipeline_from(&query, default_limit, skip).await,
+                None => return Response::error(ErrorKind::Invalid, "That page is too far in."),
+            },
         };
-        let target = client.target();
-        Response::Query(ef_api::QueryResult {
-            sql,
-            documents: run
-                .documents
-                .into_iter()
-                .map(|document| wire_document(target, document))
-                .collect(),
-            aggregates: run.aggregates.as_ref().map(ef_value::encode_fields),
-            limit: run.limit,
-            read_time: run.read_time.map(|t| t.to_string()),
-            stats: run.stats.map(|stats| ef_api::QueryStats {
-                read_operations: stats.read_operations,
-                results_returned: stats.results_returned,
-                execution_micros: stats.execution_micros,
-                indexes_used: stats.indexes_used,
-            }),
-        })
+        match run {
+            Ok(run) => query_answer(sql, engine, run, client.target()),
+            Err(ef_gcp::Error::Endpoint(message)) if after.is_some() => {
+                Response::error(ErrorKind::Invalid, message)
+            }
+            Err(error) => gcp_error(&error),
+        }
     }
 
     async fn scan(&self, collection: String, limit: i32) -> Response {

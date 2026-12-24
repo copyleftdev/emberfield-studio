@@ -80,6 +80,8 @@ pub enum Error {
     Convert(ConvertError),
     /// A credential could not be read or used. The message never holds a secret.
     Credential(String),
+    /// What was asked for is not something this build sends yet. Nothing went to the server.
+    Unsupported(String),
 }
 
 impl Error {
@@ -95,7 +97,7 @@ impl fmt::Display for Error {
             Self::Connect(message) => write!(f, "could not connect: {message}"),
             Self::Status { failure, message } => write!(f, "{failure:?}: {message}"),
             Self::Convert(error) => write!(f, "{error}"),
-            Self::Credential(message) => write!(f, "{message}"),
+            Self::Credential(message) | Self::Unsupported(message) => write!(f, "{message}"),
         }
     }
 }

@@ -19,6 +19,19 @@ use tokio::sync::Mutex;
 use tokio::time::Duration;
 use tonic::transport::Channel;
 
+/// The IAM permissions the app asks about, in the order it shows them: what it takes to read,
+/// to write, and to see the databases and indexes.
+pub const PERMISSIONS: [&str; 8] = [
+    "datastore.entities.get",
+    "datastore.entities.list",
+    "datastore.entities.create",
+    "datastore.entities.update",
+    "datastore.entities.delete",
+    "datastore.indexes.list",
+    "datastore.databases.list",
+    "datastore.databases.get",
+];
+
 /// A project the account can see.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Project {
@@ -294,6 +307,26 @@ impl Google {
         }
         projects.sort();
         Ok(Projects { projects, partial })
+    }
+
+    /// Which of [`PERMISSIONS`] this account holds on `project` (Resource Manager
+    /// `TestIamPermissions`). The answer is about the project: it does not see a condition that
+    /// narrows a grant to one database, nor security rules, which do not bind this kind of
+    /// credential at all.
+    ///
+    /// # Errors
+    /// Google refused or could not be reached.
+    pub async fn access(&self, project: &str) -> Result<Vec<String>, Error> {
+        let channel = Self::channel(&self.resource, &self.endpoints.resource_manager).await?;
+        let message = gcloud_sdk::google::iam::v1::TestIamPermissionsRequest {
+            resource: format!("projects/{project}"),
+            permissions: PERMISSIONS.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        let answer = ProjectsClient::new(channel)
+            .test_iam_permissions(self.request(message, None).await?)
+            .await?
+            .into_inner();
+        Ok(answer.permissions)
     }
 
     /// The Firestore databases in `project`, the default one first (Firestore admin

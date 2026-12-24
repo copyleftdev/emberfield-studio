@@ -50,6 +50,17 @@ async fn main() {
         scan(&google).await;
     }
     let Some(project) = fallback else { return };
+    // Permission names are Google's, the same for everyone: printing which are held names
+    // nothing of the project's.
+    match google.access(&project).await {
+        Ok(held) => println!(
+            "permissions held in that project: {} of {} ({})",
+            held.len(),
+            ef_gcp::PERMISSIONS.len(),
+            held.join(", ")
+        ),
+        Err(error) => println!("permissions: FAILED {error}"),
+    }
     let databases = match google.databases(&project).await {
         Ok(databases) => databases,
         Err(error) => return println!("databases: FAILED {error}"),
@@ -71,13 +82,16 @@ async fn main() {
             database: database.id.clone(),
         };
         match google.indexes(&target).await {
-            Ok(found) => println!(
-                "     composite indexes: {} (partial: {}), states and modes all named: {}",
-                found.indexes.len(),
-                found.partial,
-                found.indexes.iter().all(|index| !index.state.is_empty()
-                    && index.fields.iter().all(|field| !field.mode.is_empty()))
-            ),
+            Ok(found) => {
+                println!(
+                    "     composite indexes: {} (partial: {}), states and modes all named: {}",
+                    found.indexes.len(),
+                    found.partial,
+                    found.indexes.iter().all(|index| !index.state.is_empty()
+                        && index.fields.iter().all(|field| !field.mode.is_empty()))
+                );
+                index_shapes(&found.indexes);
+            }
             Err(ef_gcp::Error::Status { failure, .. }) => {
                 println!("     indexes: refused ({failure:?})")
             }
@@ -140,5 +154,44 @@ async fn scan(google: &Google) {
     }
     println!(
         "scan: {with} projects with Firestore ({databases} databases), {empty} with none, {refused} refused, {failed} failed"
+    );
+}
+
+/// What the Indexes page would draw, as counts: Google's own words for scope, state and mode,
+/// and how many indexes have each. No collection and no field is named.
+fn index_shapes(indexes: &[ef_gcp::Index]) {
+    use std::collections::BTreeMap;
+    let mut scopes: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut states: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut modes: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut widths: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut collections = std::collections::BTreeSet::new();
+    for index in indexes {
+        *scopes.entry(&index.scope).or_default() += 1;
+        *states.entry(&index.state).or_default() += 1;
+        *widths.entry(index.fields.len()).or_default() += 1;
+        let _new = collections.insert(&index.collection);
+        for field in &index.fields {
+            *modes.entry(&field.mode).or_default() += 1;
+        }
+    }
+    let nameless = indexes.iter().filter(|i| i.collection.is_empty()).count();
+    let empty_paths = indexes
+        .iter()
+        .flat_map(|i| &i.fields)
+        .filter(|f| f.path.is_empty())
+        .count();
+    let vectors = indexes
+        .iter()
+        .flat_map(|i| &i.fields)
+        .filter(|f| f.dimension.is_some())
+        .count();
+    println!("       scopes {scopes:?}");
+    println!("       states {states:?}");
+    println!("       field modes {modes:?}");
+    println!("       fields per index (count of indexes) {widths:?}");
+    println!(
+        "       distinct collections {}, indexes with no collection {nameless}, fields with no path {empty_paths}, vector fields {vectors}",
+        collections.len()
     );
 }

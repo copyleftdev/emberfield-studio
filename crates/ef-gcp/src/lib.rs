@@ -13,6 +13,7 @@ mod convert;
 mod error;
 mod google;
 mod listen;
+pub mod pipeline;
 pub use listen::{Change, Listener};
 mod query;
 pub use bulk::{BulkOutcome, BulkWrite, MAX_BATCH};
@@ -26,6 +27,7 @@ pub use client::{
 pub use convert::{ConvertError, from_proto, to_proto};
 pub use error::{Error, Failure};
 pub use google::{
-    Database, DatabaseMode, Edition, Google, Index, IndexField, Indexes, Project, Projects,
+    Database, DatabaseMode, Edition, Google, Index, IndexField, Indexes, PERMISSIONS, Project,
+    Projects,
 };
 pub use query::{QueryRun, Stats};

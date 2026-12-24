@@ -1,0 +1,8 @@
+{
+  "name": "emberfield-emulator",
+  "private": true,
+  "description": "The Firebase CLI the Firestore emulator is started with, pinned so every machine and CI run the same emulator. `make emulator` installs it on first use.",
+  "devDependencies": {
+    "firebase-tools": "16.0.1"
+  }
+}

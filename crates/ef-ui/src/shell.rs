@@ -28,6 +28,8 @@ pub(crate) const fn density_name(density: Density) -> &'static str {
 /// Put the preferences on the document root.
 pub(crate) fn apply_prefs(prefs: Prefs) {
     bridge::set_appearance(theme_name(prefs.theme), density_name(prefs.density));
+    // The query editor handles its own keys, so it is told the shortcut that runs the query.
+    bridge::set_run_chord(&crate::keys::key_text(prefs.keys.run), prefs.keys.run.shift);
 }
 
 /// Apply and save new preferences.
@@ -67,7 +69,7 @@ pub(crate) fn Workbench() -> impl IntoView {
     let with_inspector =
         move || app.inspector.get() && matches!(app.region.get(), Region::Explorer | Region::Query);
     let on_key = window_event_listener(leptos::ev::keydown, move |ev| {
-        if (ev.ctrl_key() || ev.meta_key()) && ev.key().eq_ignore_ascii_case("k") {
+        if app.pressed(&ev, ef_api::Command::Palette) {
             ev.prevent_default();
             crate::palette::open();
         }
@@ -250,10 +252,9 @@ fn TopBar() -> impl IntoView {
                 </Show>
             })}
             <div class="spacer"></div>
-            <button class="btn quiet hide-md" aria-keyshortcuts="Control+K Meta+K"
-                on:click=move |_| crate::palette::open()>
+            <button class="btn quiet hide-md" on:click=move |_| crate::palette::open()>
                 {icon(Icon::Command)} "Commands "
-                <kbd>{if bridge::is_mac() { "⌘K" } else { "Ctrl K" }}</kbd>
+                <kbd>{move || crate::keys::label(app.keys().palette)}</kbd>
             </button>
             <button class="btn icon quiet"
                 aria-label=move || if light() { "Switch to dark theme" } else { "Switch to light theme" }

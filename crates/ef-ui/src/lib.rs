@@ -24,6 +24,7 @@ mod icons;
 mod import;
 mod indexes;
 mod inspector;
+mod keys;
 mod live;
 mod missing;
 pub mod model;

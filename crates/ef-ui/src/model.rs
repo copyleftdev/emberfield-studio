@@ -96,6 +96,8 @@ pub struct Loaded {
     pub limit_written: bool,
     /// Whether this is an aggregation: one row of aggregate values, not documents.
     pub aggregate: bool,
+    /// The interface the query ran through.
+    pub engine: ef_api::Engine,
     /// The documents, in the server's order.
     pub docs: Vec<Doc>,
     /// The columns sampled from those documents.
@@ -161,6 +163,7 @@ impl Loaded {
             limit: result.limit,
             limit_written: query.limit.is_some(),
             aggregate,
+            engine: result.engine,
             docs,
             columns,
             read_time: result.read_time,
@@ -308,6 +311,8 @@ pub struct App {
     pub trail: RwSignal<Vec<Doc>>,
     /// Whether the page on screen is known to be the last: the page after it came back empty.
     pub last_page: RwSignal<bool>,
+    /// Whether Query Studio runs its query as a pipeline, where the database can.
+    pub(crate) as_pipeline: RwSignal<bool>,
     /// Whether the confirmation on screen offers to undo a delete.
     pub toast_undo: RwSignal<bool>,
     /// The last document deleted in this session, while its delete can still be undone.
@@ -367,6 +372,7 @@ impl App {
             runs: RwSignal::new(Vec::new()),
             saved_problem: RwSignal::new(None),
             trail: RwSignal::new(Vec::new()),
+            as_pipeline: RwSignal::new(false),
             last_page: RwSignal::new(false),
             toast_undo: RwSignal::new(false),
             deleted: RwSignal::new(None),
@@ -825,6 +831,28 @@ impl App {
         })
     }
 
+    /// Whether the database on the line runs pipelines: Enterprise edition, as the server said.
+    #[must_use]
+    pub fn runs_pipelines(self) -> bool {
+        self.status.with(|s| {
+            s.as_ref()
+                .and_then(|s| s.connection.as_ref())
+                .is_some_and(|c| c.edition == Some(ef_api::Edition::Enterprise))
+        })
+    }
+
+    /// The interface the next run goes through. A pipeline only from Query Studio, only where
+    /// the database has them, and only when asked for.
+    #[must_use]
+    pub fn engine(self) -> ef_api::Engine {
+        let studio = self.active.get() == QUERY_SLOT;
+        if studio && self.as_pipeline.get() && self.runs_pipelines() {
+            ef_api::Engine::Pipeline
+        } else {
+            ef_api::Engine::Core
+        }
+    }
+
     /// Whether this connection may write.
     #[must_use]
     pub fn writable(self) -> bool {
@@ -925,18 +953,26 @@ impl App {
         self.run.update(|n| *n += 1);
         let run = self.run.get_untracked();
         let started = crate::bridge::now_ms();
-        let after = trail.last().map(|doc| ef_api::Document {
+        let engine = untrack(move || self.engine());
+        // A core page starts after a document; a pipeline page is counted.
+        let cursor = (engine == ef_api::Engine::Core)
+            .then(|| trail.last())
+            .flatten();
+        let after = cursor.map(|doc| ef_api::Document {
             path: doc.path.clone(),
             fields: ef_value::encode_fields(&doc.fields),
             create_time: None,
             update_time: None,
         });
+        let pages_before = u32::try_from(trail.len()).unwrap_or(u32::MAX);
         let ran = sql.clone();
         leptos::task::spawn_local(async move {
             let request = Request::RunQuery {
                 sql,
                 default_limit: self.default_limit(),
                 after,
+                engine,
+                pages_before,
             };
             let response = crate::bridge::call(&request).await;
             let elapsed_ms = crate::bridge::now_ms() - started;

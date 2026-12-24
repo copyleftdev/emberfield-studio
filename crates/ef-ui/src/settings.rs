@@ -5,7 +5,8 @@ use crate::bridge::{self, call};
 use crate::model::App;
 use crate::shell::{density_name, save_prefs, theme_name};
 use ef_api::{
-    AccountSource, Density, LIMIT_CHOICES, LocalData, LocalKind, Request, Response, Theme,
+    Access, AccountSource, Command, Density, LIMIT_CHOICES, LocalData, LocalKind, Request,
+    Response, Theme,
 };
 use leptos::prelude::*;
 
@@ -90,6 +91,9 @@ fn Connection() -> impl IntoView {
                     <dd>{if c.read_only { "Off: this connection is read-only" } else { "Allowed" }}</dd>
                 </dl>
             })}
+            <Show when=move || connection().is_some()>
+                <AccessList />
+            </Show>
             <div class="set-actions">
                 <button class="btn" on:click=move |_| bridge::click_element("switch-project")>"Switch database…"</button>
                 <button class="btn" on:click=move |_| bridge::open_dialog(crate::shell::DISCONNECT)>"Disconnect…"</button>
@@ -104,6 +108,79 @@ fn Connection() -> impl IntoView {
                 }}
             </p>
         </section>
+    }
+}
+
+/// What a permission lets its holder do, in plain words.
+fn permission_words(name: &str) -> &'static str {
+    match name {
+        "datastore.entities.get" => "Read a document",
+        "datastore.entities.list" => "List and query documents",
+        "datastore.entities.create" => "Create documents",
+        "datastore.entities.update" => "Change documents",
+        "datastore.entities.delete" => "Delete documents",
+        "datastore.indexes.list" => "See the indexes",
+        "datastore.databases.list" => "See the project's databases",
+        "datastore.databases.get" => "See a database's details",
+        _ => "Other",
+    }
+}
+
+/// What the credential in use may do in its project, asked of Google each time the connection
+/// changes.
+#[component]
+fn AccessList() -> impl IntoView {
+    let app = expect_context::<App>();
+    let answer = RwSignal::new(None::<Result<Access, String>>);
+    let asked_for = Memo::new(move |_| {
+        app.status.with(|s| {
+            s.as_ref()
+                .and_then(|s| s.connection.as_ref())
+                .map(|c| (c.project.clone(), c.account.clone()))
+        })
+    });
+    let _asking = Effect::new(move |_| {
+        let _connection = asked_for.get();
+        answer.set(None);
+        leptos::task::spawn_local(async move {
+            let got = match call(&Request::Access).await {
+                Response::Access(access) => Ok(access),
+                Response::Error(error) => Err(error.message),
+                _ => Err("The shell gave an answer this page does not know.".to_owned()),
+            };
+            // The page may be gone by the time Google answers.
+            let _gone = answer.try_set(Some(got));
+        });
+    });
+    view! {
+        <h3>"What this credential may do"</h3>
+        {move || match answer.get() {
+            None => view! { <p class="note" id="access-wait">"Asking Google…"</p> }.into_any(),
+            Some(Err(why)) => view! {
+                <p class="note error" id="access-error" role="alert">
+                    "Google did not say what this credential may do. " {why}
+                </p>
+            }.into_any(),
+            Some(Ok(access)) if !access.checked => view! {
+                <p class="note" id="access-emulator">
+                    "An emulator checks no permissions: anything may be read and written."
+                </p>
+            }.into_any(),
+            Some(Ok(access)) => view! {
+                <ul class="access" id="access-list">
+                    {access.items.into_iter().map(|item| view! {
+                        <li class:held=item.held>
+                            <span class="mark">{if item.held { "Yes" } else { "No" }}</span>
+                            <span>{permission_words(&item.name)}</span>
+                            <span class="mono">{item.name}</span>
+                        </li>
+                    }).collect_view()}
+                </ul>
+                <p class="note">
+                    "Asked of Google for the whole project. A grant narrowed to one database by a condition does not show here, and security rules do not bind this kind of credential. Emberfield keeps a Google Cloud connection read-only whatever this list says."
+                </p>
+            }.into_any(),
+        }}
     }
 }
 
@@ -351,17 +428,94 @@ fn Jev() -> impl IntoView {
 /// Every shortcut the app listens for.
 #[component]
 fn Keyboard() -> impl IntoView {
+    let app = expect_context::<App>();
+    // The command waiting for its new keys, and why the last try was refused.
+    let waiting = RwSignal::new(None::<Command>);
+    let refused = RwSignal::new(None::<String>);
+    let reset = move |_| {
+        waiting.set(None);
+        refused.set(None);
+        save_prefs(app, |p| p.keys = ef_api::Keys::default());
+    };
     view! {
         <section aria-labelledby="set-keyboard">
             <h2 id="set-keyboard">"Keyboard"</h2>
             <table class="set-keys" id="set-keys">
                 <tbody>
-                    {crate::palette::KEYS.into_iter().map(|(keys, what)| view! {
-                        <tr><td><kbd>{keys}</kbd></td><td>{what}</td></tr>
+                    {Command::ALL.into_iter().map(|command| key_row(app, command, waiting, refused)).collect_view()}
+                    {crate::palette::FIXED_KEYS.into_iter().map(|(keys, what)| view! {
+                        <tr><td><kbd>{keys}</kbd></td><td>{what}</td><td></td></tr>
                     }).collect_view()}
                 </tbody>
             </table>
-            <p class="note">"⌘ on a Mac, Ctrl elsewhere. The shortcuts are fixed in this version."</p>
+            <p class="note error" id="keys-refused" role="alert">{move || refused.get()}</p>
+            <p class="note">
+                "To change a shortcut, press Change and then the new keys: Ctrl (⌘ on a Mac), Shift if wanted, and a letter, a digit or Enter. Esc leaves it as it was. The rows without a button belong to the control in focus and are fixed."
+            </p>
+            <button id="keys-reset" class="btn small" on:click=reset
+                disabled=move || app.keys() == ef_api::Keys::default()>
+                "Reset shortcuts"
+            </button>
         </section>
+    }
+}
+
+/// One shortcut the user can change: its keys, what it does, and the button that takes new keys.
+fn key_row(
+    app: App,
+    command: Command,
+    waiting: RwSignal<Option<Command>>,
+    refused: RwSignal<Option<String>>,
+) -> impl IntoView {
+    let on_key = move |ev: leptos::ev::KeyboardEvent| {
+        if waiting.try_get_untracked().flatten() != Some(command) {
+            return;
+        }
+        // The press is for this button alone: not the palette, not the page.
+        ev.stop_propagation();
+        if ev.key() == "Escape" {
+            waiting.set(None);
+            return;
+        }
+        if matches!(
+            ev.key().as_str(),
+            "Control" | "Meta" | "Shift" | "Alt" | "Tab"
+        ) {
+            return;
+        }
+        ev.prevent_default();
+        let Some(chord) = crate::keys::chord_of(&ev) else {
+            refused.set(Some(
+                "A shortcut is Ctrl or ⌘ with a letter, a digit or Enter.".to_owned(),
+            ));
+            return;
+        };
+        let mut keys = app.keys_now();
+        keys.set(command, chord);
+        let problem = keys.problem();
+        if problem.is_none() {
+            save_prefs(app, |p| p.keys = keys);
+            waiting.set(None);
+        }
+        refused.set(problem);
+    };
+    let id = format!("key-{command:?}").to_lowercase();
+    view! {
+        <tr>
+            <td><kbd>{move || crate::keys::label(app.keys().of(command))}</kbd></td>
+            <td>{command.what()}</td>
+            <td>
+                <button id=id class="btn small quiet" on:keydown=on_key
+                    // Leaving the page blurs the button after the page's signals are gone.
+                    on:blur=move |_| {
+                        if waiting.try_get_untracked().flatten() == Some(command) {
+                            let _gone = waiting.try_set(None);
+                        }
+                    }
+                    on:click=move |_| { refused.set(None); waiting.set(Some(command)); }>
+                    {move || if waiting.get() == Some(command) { "Press the new keys…" } else { "Change" }}
+                </button>
+            </td>
+        </tr>
     }
 }

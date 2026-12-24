@@ -1,0 +1,8 @@
+{
+  "firestore": { "edition": "enterprise" },
+  "emulators": {
+    "firestore": { "host": "127.0.0.1", "port": 8696, "websocketPort": 9196, "edition": "enterprise" },
+    "ui": { "enabled": false },
+    "singleProjectMode": false
+  }
+}

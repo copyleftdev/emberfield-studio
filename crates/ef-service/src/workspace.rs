@@ -3,7 +3,8 @@
 
 use crate::{Service, api_error, gcp_error};
 use ef_api::{
-    ApiError, ErrorKind, IndexField, IndexInfo, IndexList, Request, Response, SavedQuery,
+    Access, ApiError, ErrorKind, IndexField, IndexInfo, IndexList, Permission, Request, Response,
+    SavedQuery,
 };
 use ef_gcp::Target;
 
@@ -17,6 +18,7 @@ impl Service {
     pub(crate) async fn workspace(&self, request: Request) -> Response {
         match request {
             Request::ListIndexes => self.list_indexes().await,
+            Request::Access => self.access().await,
             Request::ListTree { path } => self.list_tree(path).await,
             Request::ListMissing { collection } => self.list_missing(collection).await,
             Request::Watch { sql, default_limit } => self.watch(&sql, default_limit).await,
@@ -123,6 +125,42 @@ impl Service {
         };
         queries.retain(|query| query.name != name);
         self.keep(&key, queries).await
+    }
+
+    /// What the live connection's credential may do in its project.
+    pub(crate) async fn access(&self) -> Response {
+        let (account, project) = {
+            let state = self.state.lock().await;
+            let Some(live) = state.live.as_ref() else {
+                return Response::error(ErrorKind::NotConnected, "Not connected.");
+            };
+            let at = &live.connection;
+            (at.account.clone(), at.project.clone())
+        };
+        // An emulator checks no permissions.
+        let Some(account) = account else {
+            return Response::Access(Access {
+                checked: false,
+                items: Vec::new(),
+            });
+        };
+        let google = match self.google(&account).await {
+            Ok(google) => google,
+            Err(error) => return Response::Error(error),
+        };
+        match google.access(&project).await {
+            Ok(held) => Response::Access(Access {
+                checked: true,
+                items: ef_gcp::PERMISSIONS
+                    .iter()
+                    .map(|name| Permission {
+                        name: (*name).to_owned(),
+                        held: held.iter().any(|one| one == name),
+                    })
+                    .collect(),
+            }),
+            Err(error) => gcp_error(&error),
+        }
     }
 
     pub(crate) async fn list_indexes(&self) -> Response {

@@ -139,7 +139,7 @@ async fn subcollections_groups_projections_and_aggregates_run() {
         "a count is an integer, not a double"
     );
     assert!(totals.contains_key("sum_total"), "{totals:?}");
-    // [M] emulator 1.19.8 ignores explain options: no cost is reported, and none is made up.
+    // [M] emulators 1.19.8 and 1.23.0 ignore explain options: no cost is reported, and none is made up.
     assert_eq!(run.stats, None);
 }
 

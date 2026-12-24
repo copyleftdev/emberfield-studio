@@ -129,12 +129,32 @@ async fn indexes(request: axum::extract::Request) -> axum::http::Response<Body> 
     .await
 }
 
+/// This account may read and see indexes and databases, and may not write.
+async fn permissions(request: axum::extract::Request) -> axum::http::Response<Body> {
+    use ef_fake::iam::{TestIamPermissionsRequest, TestIamPermissionsResponse};
+    ef_fake::unary(request, |headers, asked: TestIamPermissionsRequest| {
+        assert_eq!(headers["authorization"], "Bearer owner");
+        assert_eq!(asked.resource, "projects/demo-emberfield");
+        assert_eq!(asked.permissions, ef_gcp::PERMISSIONS);
+        Ok(TestIamPermissionsResponse {
+            permissions: asked
+                .permissions
+                .into_iter()
+                .filter(|name| !name.ends_with(".create") && !name.ends_with(".update"))
+                .filter(|name| !name.ends_with(".delete"))
+                .collect(),
+        })
+    })
+    .await
+}
+
 async fn world(tag: &str, grpc: Option<String>) -> World {
     let app = Router::new()
         .route("/token", post(token))
         .route(ef_fake::SEARCH_PROJECTS, post(projects))
         .route(ef_fake::LIST_DATABASES, post(databases))
-        .route(ef_fake::LIST_INDEXES, post(indexes));
+        .route(ef_fake::LIST_INDEXES, post(indexes))
+        .route(ef_fake::TEST_PERMISSIONS, post(permissions));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -632,5 +652,47 @@ async fn a_login_is_scanned_for_databases_and_the_chosen_ones_are_kept() {
         status(&world.service).await.saved,
         labelled,
         "kept across a status read"
+    );
+}
+
+#[tokio::test]
+async fn a_google_connection_says_what_its_credential_may_do() {
+    let Some(host) = emulator() else { return };
+    let world = world("access", Some(host)).await;
+    assert_eq!(
+        world.service.handle(Request::Access).await,
+        Response::error(ErrorKind::NotConnected, "Not connected.")
+    );
+    let connect = Request::ConnectGoogle {
+        account: "gcloud".into(),
+        project: "demo-emberfield".into(),
+        database: "(default)".into(),
+        environment: Environment::Development,
+    };
+    assert!(matches!(
+        world.service.handle(connect).await,
+        Response::Status(_)
+    ));
+    let Response::Access(access) = world.service.handle(Request::Access).await else {
+        panic!()
+    };
+    assert!(access.checked);
+    let shown: Vec<(&str, bool)> = access
+        .items
+        .iter()
+        .map(|item| (item.name.as_str(), item.held))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("datastore.entities.get", true),
+            ("datastore.entities.list", true),
+            ("datastore.entities.create", false),
+            ("datastore.entities.update", false),
+            ("datastore.entities.delete", false),
+            ("datastore.indexes.list", true),
+            ("datastore.databases.list", true),
+            ("datastore.databases.get", true),
+        ]
     );
 }

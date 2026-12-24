@@ -223,8 +223,12 @@ pub(crate) fn LiveSwitch() -> impl IntoView {
     let watchable = move || {
         app.trail.with(Vec::is_empty)
             && app.loaded.with(|l| {
-                l.as_ref()
-                    .is_some_and(|l| !l.aggregate && app.sql.with(|sql| *sql == l.sql))
+                // The listener is the core interface's: it watches a core query only.
+                l.as_ref().is_some_and(|l| {
+                    !l.aggregate
+                        && l.engine == ef_api::Engine::Core
+                        && app.sql.with(|sql| *sql == l.sql)
+                })
             })
     };
     view! {

@@ -262,6 +262,72 @@ const SAMPLE_INDEXES: &[SampleIndex] = {
     ]
 };
 
+/// What the invented account may do: everything in the demo projects, reading only elsewhere.
+async fn permissions(request: Request) -> Response<Body> {
+    use ef_fake::iam::{TestIamPermissionsRequest, TestIamPermissionsResponse};
+    ef_fake::unary(request, |_, asked: TestIamPermissionsRequest| {
+        let all = asked.resource.starts_with("projects/demo-");
+        Ok(TestIamPermissionsResponse {
+            permissions: asked
+                .permissions
+                .into_iter()
+                .filter(|name| {
+                    all || !["create", "update", "delete"]
+                        .iter()
+                        .any(|verb| name.ends_with(verb))
+                })
+                .collect(),
+        })
+    })
+    .await
+}
+
+/// How many indexes of each width a busy production database was measured to have
+/// (`cargo run -p ef-gcp --example discover`, 2026-12-23): 114 indexes over 40 collections, every
+/// one ready and collection-scoped, each ending in `__name__`. The names here are invented.
+const WIDTHS: [(usize, usize); 6] = [(3, 74), (4, 20), (5, 13), (6, 4), (7, 2), (8, 1)];
+const BUSY_COLLECTIONS: usize = 40;
+const BUSY_FIELDS: [&str; 7] = [
+    "status",
+    "tenantId",
+    "createdAt",
+    "updatedAt",
+    "assignee",
+    "priority",
+    "region",
+];
+
+/// An index list with the shape of that database.
+fn many_indexes(at: &str) -> Vec<ef_fake::admin::Index> {
+    use ef_fake::Mode;
+    let mut out = Vec::new();
+    for (width, count) in WIDTHS {
+        for _one in 0..count {
+            let number = out.len();
+            let collection = format!("collection_{:02}", number % BUSY_COLLECTIONS);
+            let mut fields: Vec<(&str, Mode)> = BUSY_FIELDS
+                .iter()
+                .cycle()
+                .skip(number)
+                .take(width.saturating_sub(1))
+                .enumerate()
+                .map(|(at, field)| {
+                    let mode = if (number + at) % 6 == 0 {
+                        Mode::Descending
+                    } else {
+                        Mode::Ascending
+                    };
+                    (*field, mode)
+                })
+                .collect();
+            fields.push(("__name__", Mode::Ascending));
+            let name = format!("{at}/{collection}/indexes/P{number:03}");
+            out.push(ef_fake::index(&name, false, true, &fields));
+        }
+    }
+    out
+}
+
 /// Three invented indexes, one of them still building.
 async fn indexes(request: Request) -> Response<Body> {
     use ef_fake::Mode;
@@ -276,6 +342,12 @@ async fn indexes(request: Request) -> Response<Body> {
         }
         let at = asked.parent.trim_end_matches("/-");
         let name = |collection: &str, id: &str| format!("{at}/{collection}/indexes/{id}");
+        if asked.parent.starts_with("projects/acme-shop-prod/") {
+            return Ok(ListIndexesResponse {
+                indexes: many_indexes(at),
+                next_page_token: String::new(),
+            });
+        }
         if asked.parent.starts_with("projects/demo-ember-supply/") {
             return Ok(ListIndexesResponse {
                 indexes: SAMPLE_INDEXES
@@ -334,7 +406,8 @@ pub(crate) async fn start(emulator: &str) -> Result<(Endpoints, PathBuf), String
         .route("/token", post(token))
         .route(ef_fake::SEARCH_PROJECTS, post(projects))
         .route(ef_fake::LIST_DATABASES, post(databases))
-        .route(ef_fake::LIST_INDEXES, post(indexes));
+        .route(ef_fake::LIST_INDEXES, post(indexes))
+        .route(ef_fake::TEST_PERMISSIONS, post(permissions));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| e.to_string())?;

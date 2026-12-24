@@ -44,7 +44,19 @@ export function mount(parent, text, onChange, onRun) {
     state: EditorState.create({
       doc: text,
       extensions: [
-        Prec.highest(keymap.of([{ key: "Mod-Enter", run }, { key: "Shift-Enter", run }])),
+        // The shortcut that runs the query can be changed in Settings; the app says which it is.
+        Prec.highest(EditorView.domEventHandlers({
+          keydown(event, target) {
+            const ask = globalThis.emberfieldIsRun;
+            const wanted = typeof ask === "function"
+              ? ask(event)
+              : (event.ctrlKey || event.metaKey) && event.key === "Enter";
+            if (!wanted) { return false; }
+            event.preventDefault();
+            return run(target);
+          },
+        })),
+        Prec.highest(keymap.of([{ key: "Shift-Enter", run }])),
         highlightSpecialChars(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
         autocompletion({ icons: false }),
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...completionKeymap, ...lintKeymap, indentWithTab]),

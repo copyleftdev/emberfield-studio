@@ -9,9 +9,12 @@ use http_body_util::{BodyExt as _, Full};
 
 pub use gcloud_sdk::google::cloud::resourcemanager::v3 as resourcemanager;
 pub use gcloud_sdk::google::firestore::admin::v1 as admin;
+pub use gcloud_sdk::google::iam::v1 as iam;
 
 /// The path of `SearchProjects`.
 pub const SEARCH_PROJECTS: &str = "/google.cloud.resourcemanager.v3.Projects/SearchProjects";
+/// The path of `TestIamPermissions` on a project.
+pub const TEST_PERMISSIONS: &str = "/google.cloud.resourcemanager.v3.Projects/TestIamPermissions";
 /// The path of `ListDatabases`.
 pub const LIST_DATABASES: &str = "/google.firestore.admin.v1.FirestoreAdmin/ListDatabases";
 /// The path of `ListIndexes`.

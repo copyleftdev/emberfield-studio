@@ -20,8 +20,13 @@ make desktop         # the app; it finds the emulator by itself
 the lint wall and every test; `make desktop-check` drives the real app through WebDriver.
 `make bundle` builds installers for the platform it runs on.
 
-Needs: Rust 1.99 with the `wasm32-unknown-unknown` target, `trunk`, `cargo-tauri`, the Firebase CLI
-(Java) for the emulator, and on Linux the WebKitGTK 4.1 development packages.
+`make check` wants two emulators: the one above, and `make enterprise-emulator`, an Enterprise
+edition emulator on 127.0.0.1:8696 that the pipeline tests run against (`make seed` fills both).
+`make pipediff` compares pipeline answers with core answers on the sample data.
+
+Needs: Rust 1.99 with the `wasm32-unknown-unknown` target, `trunk`, `cargo-tauri`, Node and Java 25
+for the emulator (the Firebase CLI is pinned in `dev/emulator` and installed there by `make
+emulator`), and on Linux the WebKitGTK 4.1 development packages.
 
 `make web-fake` does the same with a local stand-in for Google, so accounts and discovery can be
 worked on with no Google account. With real gcloud credentials on the machine
@@ -39,6 +44,9 @@ worked on with no Google account. With real gcloud credentials on the machine
   `SELECT * FROM orders WHERE status = 'paid' ORDER BY total DESC LIMIT 20`, subcollections,
   collection groups, `COUNT`/`SUM`/`AVG`. The editor completes collection and field names and
   underlines what Firestore cannot run, before anything is sent.
+- **Run as a pipeline** on an Enterprise edition database: the same query through the
+  database's pipeline interface, which needs no index. The answer is built to be the one the
+  core query gives; `make pipediff` checks that on thousands of queries.
 - **Edit** a document as a draft (emulator connections only, for now): change, add or remove
   values at any depth and of any type, with undo; review exactly which paths will be written;
   commit. Drafts are kept on your computer until committed or discarded. If someone else changed
@@ -59,8 +67,10 @@ worked on with no Google account. With real gcloud credentials on the machine
 ## What is not here yet
 
 Writes to Google Cloud databases (they are read-only until that is switched on),
-Enterprise-edition pipelines, Jev assistance (two tested uses did not beat a plain rule, so
-nothing calls it), keyboard shortcut remapping, and installers. CI builds the app and runs the
+the Enterprise edition's extra value types and a pipeline language of its own (an Enterprise
+database can run a Query Studio query as a pipeline, which is proven on the emulator only),
+Jev assistance (two tested uses did not beat a plain rule, so
+nothing calls it), and signed installers. CI builds the app and runs the
 tests on Windows, macOS and Linux; nobody has yet opened the app on Windows or macOS. `PLAN.md` says, for every
 feature, what was proven and how, and what was not.
 

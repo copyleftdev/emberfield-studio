@@ -9,7 +9,9 @@
     reason = "test helpers; the emulator address comes from the environment"
 )]
 
-use ef_api::{Density, Environment, ErrorKind, Prefs, Request, Response, Theme};
+use ef_api::{
+    Chord, Command, Density, Environment, ErrorKind, KeyName, Keys, Prefs, Request, Response, Theme,
+};
 use ef_service::{Env, Service};
 use ef_store::Store;
 
@@ -106,6 +108,7 @@ async fn prefs_default_then_persist() {
         default_limit: 250,
         typed_confirm: false,
         redact_log: true,
+        keys: moved_keys(),
     };
     assert_eq!(
         service.handle(Request::SetPrefs { prefs }).await,
@@ -129,9 +132,64 @@ async fn prefs_default_then_persist() {
     // A record saved before the newer preferences existed takes their defaults.
     let old: Prefs = serde_json::from_str(r#"{"theme":"light","density":"compact"}"#).unwrap();
     assert_eq!(
-        (old.default_limit, old.typed_confirm, old.redact_log),
-        (ef_api::DEFAULT_LIMIT, true, false)
+        (
+            old.default_limit,
+            old.typed_confirm,
+            old.redact_log,
+            old.keys
+        ),
+        (ef_api::DEFAULT_LIMIT, true, false, Keys::default())
     );
+    bad_shortcuts_are_refused(&service, prefs).await;
+}
+
+/// Shortcuts other than the defaults: run on Ctrl R, the palette on Ctrl Shift P.
+fn moved_keys() -> Keys {
+    let mut keys = Keys::default();
+    keys.set(Command::Run, Chord::plain(KeyName::Char('r')));
+    keys.set(
+        Command::Palette,
+        Chord {
+            key: KeyName::Char('p'),
+            shift: true,
+        },
+    );
+    assert_eq!(keys.problem(), None);
+    assert_eq!(Keys::default().problem(), None);
+    keys
+}
+
+/// One shortcut for two commands, the clipboard's shortcuts and a key that is no letter are
+/// each refused, and what was saved stays.
+async fn bad_shortcuts_are_refused(service: &Service, saved: Prefs) {
+    let twice = Chord::plain(KeyName::Char('s'));
+    let paste = Chord::plain(KeyName::Char('v'));
+    let odd = Chord::plain(KeyName::Char('/'));
+    let upper = Chord::plain(KeyName::Char('K'));
+    for chord in [twice, paste, odd, upper] {
+        let mut keys = saved.keys;
+        keys.set(Command::Undo, chord);
+        assert!(keys.problem().is_some(), "{chord:?}");
+        let prefs = Prefs { keys, ..saved };
+        let Response::Error(error) = service.handle(Request::SetPrefs { prefs }).await else {
+            panic!("{chord:?} was accepted")
+        };
+        assert_eq!(error.kind, ErrorKind::Invalid);
+    }
+    // With Shift, V is nobody's.
+    let mut keys = saved.keys;
+    keys.set(
+        Command::Undo,
+        Chord {
+            shift: true,
+            ..paste
+        },
+    );
+    assert_eq!(keys.problem(), None);
+    let Response::Status(status) = service.handle(Request::Status).await else {
+        panic!()
+    };
+    assert_eq!(status.prefs, saved);
 }
 
 #[tokio::test]
@@ -513,6 +571,8 @@ async fn the_next_page_starts_after_the_last_row_and_a_written_limit_has_no_page
         sql: sql.into(),
         default_limit: 2,
         after,
+        engine: ef_api::Engine::Core,
+        pages_before: 0,
     };
     let sql = "SELECT * FROM orders ORDER BY total DESC";
     let mut seen = Vec::new();
@@ -532,6 +592,8 @@ async fn the_next_page_starts_after_the_last_row_and_a_written_limit_has_no_page
             sql: sql.into(),
             default_limit: 50,
             after: None,
+            engine: ef_api::Engine::Core,
+            pages_before: 0,
         })
         .await
     else {
@@ -926,4 +988,74 @@ async fn a_watched_query_reports_its_result_then_each_change_and_stops_when_told
         kind(&service.handle(Request::PollWatch).await),
         ErrorKind::Invalid
     );
+}
+
+/// Connect to the emulator at `host` as `project` and return what the connection says.
+async fn connect(service: &Service, host: &str, project: &str) -> ef_api::Connection {
+    let connect = Request::ConnectEmulator {
+        host: host.into(),
+        project: project.into(),
+        database: "(default)".into(),
+    };
+    let Response::Status(status) = service.handle(connect).await else {
+        panic!("expected a connection");
+    };
+    status.connection.unwrap()
+}
+
+fn pipeline(sql: &str, default_limit: i32, pages_before: u32) -> Request {
+    Request::RunQuery {
+        sql: sql.into(),
+        default_limit,
+        after: None,
+        engine: ef_api::Engine::Pipeline,
+        pages_before,
+    }
+}
+
+#[tokio::test]
+async fn an_emulator_says_its_edition_and_only_enterprise_runs_pipelines() {
+    let (Some(standard), Ok(enterprise)) = (host(), std::env::var("EF_ENTERPRISE_HOST")) else {
+        eprintln!("skipped: EF_ENTERPRISE_HOST is not set");
+        return;
+    };
+    let sql = "SELECT * FROM orders ORDER BY total DESC";
+
+    let service = service(Env::default());
+    let connection = connect(&service, &standard, "demo-emberfield").await;
+    assert_eq!(connection.edition, Some(ef_api::Edition::Standard));
+    let refused = service.handle(pipeline(sql, 50, 0)).await;
+    assert_eq!(kind(&refused), ErrorKind::Invalid, "{refused:?}");
+    let Response::Query(core) = service
+        .handle(Request::RunQuery {
+            sql: sql.into(),
+            default_limit: 50,
+            after: None,
+            engine: ef_api::Engine::Core,
+            pages_before: 0,
+        })
+        .await
+    else {
+        panic!("expected the core answer");
+    };
+    let want: Vec<String> = core.documents.iter().map(|d| d.path.clone()).collect();
+
+    let connection = connect(&service, &enterprise, "demo-emberfield-enterprise").await;
+    assert_eq!(connection.edition, Some(ef_api::Edition::Enterprise));
+    let Response::Query(whole) = service.handle(pipeline(sql, 50, 0)).await else {
+        panic!("expected the pipeline answer");
+    };
+    assert_eq!(whole.engine, ef_api::Engine::Pipeline);
+    let got: Vec<String> = whole.documents.iter().map(|d| d.path.clone()).collect();
+    assert_eq!(got, want);
+
+    // Pages are counted: walking them two at a time gives the whole result, once each.
+    let mut walked = Vec::new();
+    for page in 0..4 {
+        let Response::Query(part) = service.handle(pipeline(sql, 2, page)).await else {
+            panic!("expected a page");
+        };
+        walked.extend(part.documents.iter().map(|d| d.path.clone()));
+    }
+    assert_eq!(walked, want);
 }

@@ -45,7 +45,7 @@ fn field(path: &ef_query::FieldPath) -> sq::FieldReference {
 }
 
 /// A literal as the server wants it: a relative reference becomes a full resource name.
-fn literal(value: &Value, target: &Target) -> Result<pb::Value, ConvertError> {
+pub(crate) fn literal(value: &Value, target: &Target) -> Result<pb::Value, ConvertError> {
     let absolute = |path: &str| {
         if path.starts_with("projects/") {
             Value::Reference(path.to_owned())

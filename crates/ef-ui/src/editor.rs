@@ -54,18 +54,17 @@ pub(crate) fn Editor() -> impl IntoView {
     });
     let deleting = RwSignal::new(0_u32);
     let on_key = move |ev: leptos::ev::KeyboardEvent| {
-        if !(ev.ctrl_key() || ev.meta_key()) {
-            return;
-        }
-        let key = ev.key().to_ascii_lowercase();
-        if key == "s" {
+        use ef_api::Command;
+        let undo = app.pressed(&ev, Command::Undo);
+        let redo = app.pressed(&ev, Command::Redo) || app.pressed(&ev, Command::RedoAlt);
+        if app.pressed(&ev, Command::Review) {
             ev.prevent_default();
             if count.get_untracked() != 0 {
                 bridge::open_dialog(REVIEW);
             }
-        } else if (key == "z" || key == "y") && !in_text_box(&ev) {
+        } else if (undo || redo) && !in_text_box(&ev) {
             ev.prevent_default();
-            app.step_draft(key == "z" && !ev.shift_key());
+            app.step_draft(undo);
         }
     };
     view! {

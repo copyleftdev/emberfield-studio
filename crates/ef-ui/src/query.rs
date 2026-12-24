@@ -40,9 +40,8 @@ fn problems_json(text: &str, problems: &[Diagnostic]) -> String {
 }
 
 /// The shortcut that runs the query, as this platform writes it.
-fn run_shortcut() -> &'static str {
-    let mac = bridge::is_mac();
-    if mac { "⌘ Enter" } else { "Ctrl+Enter" }
+fn run_shortcut(app: App) -> String {
+    crate::keys::label(app.keys().run)
 }
 
 /// Query Studio: a query built in boxes or written as text (the same query either way), saved
@@ -236,7 +235,19 @@ fn QueryBar(parsed: Parsed) -> impl IntoView {
                 {icon(Icon::Play)}
                 {move || if app.busy.get() { "Running…" } else { "Run" }}
             </button>
-            <span class="kbd" aria-hidden="true">{run_shortcut()}</span>
+            <span class="kbd" aria-hidden="true">{move || run_shortcut(app)}</span>
+            <Show when=move || app.runs_pipelines()>
+                <div class="seg" id="engine" role="radiogroup" aria-label="How the query is run">
+                    <button role="radio" id="engine-core"
+                        aria-checked=move || if app.as_pipeline.get() { "false" } else { "true" }
+                        title="The core query interface. Most queries with more than one condition need an index."
+                        on:click=move |_| app.as_pipeline.set(false)>"Core query"</button>
+                    <button role="radio" id="engine-pipeline"
+                        aria-checked=move || if app.as_pipeline.get() { "true" } else { "false" }
+                        title="This Enterprise edition database's pipeline interface. The same query, with no index needed. Read-only."
+                        on:click=move |_| app.as_pipeline.set(true)>"Pipeline"</button>
+                </div>
+            </Show>
             <crate::live::LiveSwitch />
             <Show when=move || app.busy.get()>
                 <button id="stop-waiting" class="btn small" title="The answer, if one comes, is dropped"

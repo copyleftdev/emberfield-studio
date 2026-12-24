@@ -465,3 +465,22 @@ button.ref-open:focus-visible { outline: 2px solid var(--focus); outline-offset:
 /* A string that its field's name says is another document's ID: a link, dotted because it is a guess. */
 button.id-open { color: inherit; font-family: inherit; text-align: inherit; text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-color: var(--secondary); }
 button.id-open:hover { text-decoration-style: solid; }
+
+/* Settings, keyboard: the refusal of a shortcut, and the row's Change button. */
+.settings .note.error { color: var(--danger); }
+.settings .note.error:empty { display: none; }
+.set-keys td:last-child { text-align: right; white-space: nowrap; }
+#keys-reset { margin-top: 8px; }
+
+/* Settings, connection: what the credential may do. */
+.access { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: max-content max-content 1fr; gap: 4px 12px; align-items: baseline; }
+.access li { display: contents; }
+.access .mark { font-weight: 600; color: var(--danger); }
+.access li.held .mark { color: var(--success, var(--text-primary)); }
+.access .mono { color: var(--secondary); font-size: 12px; }
+
+/* A choice between two ways of doing one thing, such as the interface a query is run through. */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg [role=radio] { height: 28px; padding: 0 10px; border: 0; background: none; color: var(--secondary); white-space: nowrap; }
+.seg [role=radio] + [role=radio] { border-left: 1px solid var(--border); }
+.seg [role=radio][aria-checked=true] { background: var(--accent); color: var(--on-accent, #fff); font-weight: 500; }

@@ -257,7 +257,7 @@ fn Toolbar() -> impl IntoView {
     let app = expect_context::<App>();
     let loaded = move || app.loaded.with(|l| l.as_ref().map_or(0, |l| l.docs.len()));
     let on_key = move |ev: leptos::ev::KeyboardEvent| {
-        if ev.key() == "Enter" && (ev.ctrl_key() || ev.meta_key()) {
+        if app.pressed(&ev, ef_api::Command::Run) {
             ev.prevent_default();
             app.run_explorer();
         }
@@ -301,7 +301,7 @@ fn Toolbar() -> impl IntoView {
                 }>
                 {icon(Icon::Refresh)}
             </button>
-            <button id="run-query" class="btn primary run" aria-keyshortcuts="Control+Enter Meta+Enter"
+            <button id="run-query" class="btn primary run"
                 disabled=move || app.busy.get() on:click=move |_| app.run_explorer()>
                 {move || if app.busy.get() { icon(Icon::Loader).into_any() } else { icon(Icon::Play).into_any() }}
                 <span>{move || if app.busy.get() { "Running…" } else { "Run query" }}</span>

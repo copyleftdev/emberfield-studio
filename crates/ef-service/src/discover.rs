@@ -26,10 +26,11 @@ pub async fn emulators(env: &Env) -> Vec<DetectedEmulator> {
             found_by: "the FIRESTORE_EMULATOR_HOST variable".to_owned(),
         });
     }
-    for (project, origin) in hub_files(&env.temp_dir) {
-        let Some(host) = firestore_host(&origin).await else {
+    for hub in hub_files(&env.temp_dir) {
+        let Some(host) = firestore_host(&hub).await else {
             continue;
         };
+        let project = hub.project;
         match found.iter_mut().find(|e| e.host == host) {
             Some(existing) => existing.project = existing.project.take().or(Some(project)),
             None => found.push(DetectedEmulator {
@@ -42,8 +43,17 @@ pub async fn emulators(env: &Env) -> Vec<DetectedEmulator> {
     found
 }
 
-/// `(project, hub origin)` for each `hub-<project>.json` in `dir`.
-fn hub_files(dir: &Path) -> Vec<(String, String)> {
+/// What a `hub-<project>.json` file says: the project, where the hub listens, and what the hub
+/// said of itself when it wrote the file.
+struct HubFile {
+    project: String,
+    origin: String,
+    version: Option<String>,
+    pid: Option<u64>,
+}
+
+/// What each `hub-<project>.json` in `dir` says.
+fn hub_files(dir: &Path) -> Vec<HubFile> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -67,19 +77,43 @@ fn hub_files(dir: &Path) -> Vec<(String, String)> {
             .pointer("/origins/0")
             .and_then(serde_json::Value::as_str)
         {
-            hubs.push((project.to_owned(), origin.to_owned()));
+            hubs.push(HubFile {
+                project: project.to_owned(),
+                origin: origin.to_owned(),
+                version: json
+                    .get("version")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
+                pid: json.get("pid").and_then(serde_json::Value::as_u64),
+            });
         }
     }
-    hubs.sort();
+    hubs.sort_by(|a, b| (&a.project, &a.origin).cmp(&(&b.project, &b.origin)));
     hubs
 }
 
-/// Ask a hub where its Firestore emulator listens. `None` if the hub is gone or has none.
-async fn firestore_host(origin: &str) -> Option<String> {
+/// Whether the hub answering at the file's address is the one that wrote the file. A CLI that
+/// is killed leaves its file behind, and the next emulator, for another project, takes the same
+/// port: the file then names a project the hub is not serving. The hub answers with its own
+/// version and process ID, which the file also records (the process ID since CLI 15 or so).
+fn same_hub(file: &HubFile, hub: &serde_json::Value) -> bool {
+    let version = hub.get("version").and_then(serde_json::Value::as_str);
+    let pid = hub.get("pid").and_then(serde_json::Value::as_u64);
+    file.version.as_deref() == version && (file.pid.is_none() || file.pid == pid)
+}
+
+/// Ask a hub where its Firestore emulator listens. `None` if the hub is gone, is not the one
+/// that wrote the file, or has no Firestore emulator.
+async fn firestore_host(file: &HubFile) -> Option<String> {
     let client = reqwest::Client::builder()
         .timeout(HUB_TIMEOUT)
         .build()
         .ok()?;
+    let origin = &file.origin;
+    let hub: serde_json::Value = client.get(origin).send().await.ok()?.json().await.ok()?;
+    if !same_hub(file, &hub) {
+        return None;
+    }
     let reply = client
         .get(format!("{origin}/emulators"))
         .send()
@@ -89,6 +123,32 @@ async fn firestore_host(origin: &str) -> Option<String> {
     let host = json.pointer("/firestore/host")?.as_str()?;
     let port = json.pointer("/firestore/port")?.as_u64()?;
     Some(format!("{host}:{port}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HubFile, same_hub};
+    use serde_json::json;
+
+    fn file(version: &str, pid: Option<u64>) -> HubFile {
+        HubFile {
+            project: "p".to_owned(),
+            origin: "http://127.0.0.1:4400".to_owned(),
+            version: Some(version.to_owned()),
+            pid,
+        }
+    }
+
+    #[test]
+    fn a_file_left_by_another_hub_is_not_believed() {
+        let hub = json!({"version": "16.0.1", "pid": 42, "port": 4400});
+        assert!(same_hub(&file("16.0.1", Some(42)), &hub));
+        // An older CLI wrote no process ID: the version is all there is to compare.
+        assert!(same_hub(&file("16.0.1", None), &hub));
+        assert!(!same_hub(&file("16.0.1", Some(7)), &hub));
+        assert!(!same_hub(&file("14.26.0", None), &hub));
+        assert!(!same_hub(&file("16.0.1", Some(42)), &json!({})));
+    }
 }
 
 /// A Google credential found on this machine.
