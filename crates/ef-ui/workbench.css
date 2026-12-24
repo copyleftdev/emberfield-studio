@@ -76,7 +76,9 @@ nav.side{grid-area:nav;background:var(--surface);border-right:1px solid var(--bo
 
 /* Main */
 main{grid-area:main;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--canvas)}
-.tabs{display:flex;align-items:end;gap:2px;height:36px;padding:0 8px;background:var(--surface);border-bottom:1px solid var(--border);overflow-x:auto}
+.tabs{display:flex;flex:0 0 36px;align-items:end;gap:2px;height:36px;padding:0 8px;background:var(--surface);border-bottom:1px solid var(--border);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs>*{flex-shrink:0}
 .tabs [role=tab]{display:flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;background:none;color:var(--secondary);white-space:nowrap}
 .tabs [role=tab][aria-selected=true]{background:var(--canvas);border-color:var(--border);color:var(--text);margin-bottom:-1px;height:33px}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--changed)}
@@ -110,7 +112,9 @@ table.grid{border-collapse:separate;border-spacing:0;width:max-content;min-width
 .grid thead th{position:sticky;top:0;z-index:2;height:40px;background:var(--raised);font-weight:500;color:var(--secondary)}
 .grid th.idc,.grid td.idc{position:sticky;left:40px;z-index:1;background:inherit;min-width:180px;border-right:1px solid var(--border)}
 .grid th.selc,.grid td.selc{position:sticky;left:0;z-index:1;width:40px;min-width:40px;padding:0 0 0 12px;background:inherit}
-.grid thead th.idc,.grid thead th.selc{z-index:3}
+.grid thead th.idc,.grid thead th.selc{z-index:3;background:var(--raised)}
+/* One very long value must not set the width of its column. */
+.grid td{max-width:480px;overflow:hidden;text-overflow:ellipsis}
 .grid tbody tr{background:var(--surface)}
 .grid tbody tr:hover{background:var(--hover)}
 .grid tbody tr[aria-selected=true]{background:var(--selection)}
@@ -208,6 +212,8 @@ dialog::backdrop{background:rgba(10,12,16,.5)}
   .app,.app.no-insp{grid-template-columns:220px minmax(0,1fr)}
   .app{grid-template-areas:"top top" "nav main" "foot foot"}
   aside.insp{position:fixed;top:56px;right:0;bottom:28px;width:min(360px,92vw);z-index:20;box-shadow:var(--shadow);transition:transform .16s}
+  /* Over the workspace at this width, so only while it has a document to show. */
+  aside.insp.nothing{display:none}
   .ctx small,.hide-md{display:none}
 }
 @media (max-width:760px){
@@ -484,3 +490,10 @@ button.id-open:hover { text-decoration-style: solid; }
 .seg [role=radio] { height: 28px; padding: 0 10px; border: 0; background: none; color: var(--secondary); white-space: nowrap; }
 .seg [role=radio] + [role=radio] { border-left: 1px solid var(--border); }
 .seg [role=radio][aria-checked=true] { background: var(--accent); color: var(--on-accent, #fff); font-weight: 500; }
+
+/* A short window: the results keep a usable height and the page scrolls instead. */
+main{overflow-y:auto}
+.gridwrap{min-height:200px}
+
+/* Code is shown as typed: != must not be drawn as one sign. */
+.mono,code,kbd,pre,textarea,.cm-editor{font-variant-ligatures:none}

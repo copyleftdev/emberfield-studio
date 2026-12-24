@@ -218,3 +218,38 @@ fn a_collection_group_under_one_document_is_not_sent() {
         Err(Error::Unsupported(_))
     ));
 }
+
+/// An Enterprise edition database returns an unordered core query in no fixed order, so the
+/// order is always sent: pages of two must show every document once, in name order.
+#[tokio::test]
+async fn core_pages_on_an_enterprise_database_show_every_document_once() {
+    let Some((_, mut enterprise)) = clients().await else {
+        return;
+    };
+    let query = ef_query::parse("SELECT * FROM orders").unwrap();
+    let whole = enterprise.run(&query, 100).await.unwrap();
+    let mut want: Vec<String> = whole
+        .documents
+        .iter()
+        .map(|d| format!("{:?}", d.name))
+        .collect();
+    assert!(want.len() >= 5, "the seed has five orders");
+    let in_one_run = want.clone();
+    want.sort();
+    assert_eq!(in_one_run, want, "one run is in name order");
+
+    let mut seen = Vec::new();
+    let mut after = None;
+    for _ in 0..want.len() {
+        let page = enterprise
+            .run_after(&query, 2, after.as_ref())
+            .await
+            .unwrap();
+        let Some(last) = page.documents.last().cloned() else {
+            break;
+        };
+        seen.extend(page.documents.iter().map(|d| format!("{:?}", d.name)));
+        after = Some(last);
+    }
+    assert_eq!(seen, want, "pages of two");
+}

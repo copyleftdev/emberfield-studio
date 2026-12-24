@@ -72,6 +72,22 @@ pub(crate) fn Workbench() -> impl IntoView {
         if app.pressed(&ev, ef_api::Command::Palette) {
             ev.prevent_default();
             crate::palette::open();
+        } else if app.pressed(&ev, ef_api::Command::Run)
+            && !ev.default_prevented()
+            && !matches!(document().query_selector("dialog[open]"), Ok(Some(_)))
+        {
+            // The query editor and the Explorer's toolbar run it themselves and mark the event;
+            // from anywhere else on the page, with no dialog open, the shortcut still runs it.
+            ev.prevent_default();
+            match app.region.get_untracked() {
+                Region::Explorer => app.run_explorer(),
+                Region::Query => app.run_query(),
+                Region::Settings
+                | Region::Editor
+                | Region::Activity
+                | Region::Saved
+                | Region::Indexes => {}
+            }
         }
     });
     on_cleanup(move || on_key.remove());

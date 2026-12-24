@@ -30,7 +30,7 @@ pub(crate) fn Inspector() -> impl IntoView {
     });
     let tab = RwSignal::new(Tab::Fields);
     view! {
-        <aside class="insp" id="insp" aria-label="Document inspector">
+        <aside class="insp" id="insp" aria-label="Document inspector" class:nothing=move || doc.with(Option::is_none)>
             <Show
                 when=move || doc.with(Option::is_some)
                 fallback=|| view! {
@@ -129,7 +129,9 @@ fn Header(doc: Memo<Option<Doc>>) -> impl IntoView {
                 </div>
             </Show>
             <div class="meta">
-                <span class="chip ro">{icon(Icon::Lock)} "Read-only"</span>
+                <Show when=move || !app.writable()>
+                    <span class="chip ro">{icon(Icon::Lock)} "Read-only"</span>
+                </Show>
                 {move || updated().map(|t| view! { <span class="chip mono">{format!("updated {t}")}</span> })}
             </div>
         </div>

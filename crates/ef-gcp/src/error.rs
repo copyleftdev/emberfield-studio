@@ -93,7 +93,7 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Endpoint(message) => write!(f, "bad endpoint: {message}"),
+            Self::Endpoint(message) => write!(f, "{message}"),
             Self::Connect(message) => write!(f, "could not connect: {message}"),
             Self::Status { failure, message } => write!(f, "{failure:?}: {message}"),
             Self::Convert(error) => write!(f, "{error}"),

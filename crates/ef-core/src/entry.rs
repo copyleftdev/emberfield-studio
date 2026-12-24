@@ -102,9 +102,15 @@ fn bytes(text: &str) -> Result<Value, String> {
 }
 
 fn vector(text: &str) -> Result<Value, String> {
-    let items: Option<Vec<f64>> = text.split(',').map(|item| double(item.trim())).collect();
+    // With or without the square brackets a vector is usually written in.
+    let text = text.trim();
+    let inside = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(text);
+    let items: Option<Vec<f64>> = inside.split(',').map(|item| double(item.trim())).collect();
     match items {
-        Some(items) if !text.trim().is_empty() => Ok(Value::Vector(items)),
+        Some(items) if !inside.trim().is_empty() => Ok(Value::Vector(items)),
         _ => Err("A vector is numbers separated by commas, like 0.1, 0.25, -3.".to_owned()),
     }
 }

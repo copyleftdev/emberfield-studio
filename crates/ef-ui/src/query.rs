@@ -85,6 +85,7 @@ pub(crate) fn QueryStudio() -> impl IntoView {
         <div class="rd-pair">
             <crate::runs::RunDetails />
             <crate::runs::RecentRuns />
+            <crate::runs::SqlReference />
         </div>
         <crate::explorer::PageNotice />
         <crate::live::LiveBanner />

@@ -237,3 +237,46 @@ pub(crate) fn IndexNotice() -> impl IntoView {
         </Show>
     }
 }
+
+/// What the query text may hold, as the `ef-query` crate documents its dialect.
+#[component]
+pub(crate) fn SqlReference() -> impl IntoView {
+    const LINES: [(&str, &str); 7] = [
+        (
+            "Select",
+            "SELECT *  |  field, a.b, `odd name`  |  COUNT(*), SUM(f), AVG(f)",
+        ),
+        (
+            "From",
+            "FROM orders  |  `orders/ord_1/items`  |  COLLECTION_GROUP(items)",
+        ),
+        (
+            "Compare",
+            "=  !=  <  <=  >  >=  IN (..)  NOT IN (..)  BETWEEN a AND b",
+        ),
+        ("Null and NaN", "IS NULL  IS NOT NULL  = NAN  != NAN"),
+        (
+            "Arrays",
+            "ARRAY_CONTAINS(tags, 'new')  ARRAY_CONTAINS_ANY(tags, ['new', 'sale'])",
+        ),
+        (
+            "Then",
+            "AND  OR  ( )  ORDER BY f [DESC], ..  LIMIT n  OFFSET n",
+        ),
+        (
+            "Values",
+            "42  1.5  'text'  TRUE  NULL  TIMESTAMP '2026-01-01T00:00:00Z'  REF('orders/ord_1')  GEOPOINT(34.05, -118.25)  X'00ff'  [1, 2]",
+        ),
+    ];
+    view! {
+        <details class="rd" id="sql-reference">
+            <summary>"SQL reference"</summary>
+            <dl class="rd-facts">
+                {LINES.into_iter().map(|(name, text)| view! {
+                    <div class="rd-fact"><dt>{name}</dt><dd class="mono">{text}</dd></div>
+                }).collect_view()}
+            </dl>
+            <p class="note">"One collection per query: no joins, grouping, LIKE or arithmetic. Names that are not plain words go in backticks."</p>
+        </details>
+    }
+}

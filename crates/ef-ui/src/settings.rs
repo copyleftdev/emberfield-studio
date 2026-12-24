@@ -22,6 +22,7 @@ pub(crate) fn Settings() -> impl IntoView {
             <Privacy />
             <Jev />
             <Keyboard />
+            <About />
         </div>
     }
 }
@@ -102,7 +103,7 @@ fn Connection() -> impl IntoView {
             <Accounts />
             <p class="note" id="set-saved">
                 {move || match saved() {
-                    0 => "No database is saved for one-click return. Import projects from the switcher.".to_owned(),
+                    0 => "No Google Cloud database is saved. Import projects from the switcher; it also lists the ones used recently.".to_owned(),
                     1 => "1 saved database. It is listed in the switcher.".to_owned(),
                     n => format!("{n} saved databases. They are listed in the switcher."),
                 }}
@@ -517,5 +518,21 @@ fn key_row(
                 </button>
             </td>
         </tr>
+    }
+}
+
+/// Which version this is.
+#[component]
+fn About() -> impl IntoView {
+    view! {
+        <section aria-labelledby="set-about">
+            <h2 id="set-about">"About"</h2>
+            <dl class="facts wide" id="about">
+                <dt>"Version"</dt>
+                <dd class="mono">{concat!("Emberfield ", env!("CARGO_PKG_VERSION"))}</dd>
+                <dt>"Licence"</dt>
+                <dd>"MIT or Apache-2.0, at your option."</dd>
+            </dl>
+        </section>
     }
 }

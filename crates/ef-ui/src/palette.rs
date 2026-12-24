@@ -194,7 +194,11 @@ pub(crate) fn Palette() -> impl IntoView {
         ev.prevent_default();
     };
     view! {
-        <dialog id=PALETTE aria-label="Command palette">
+        <dialog id=PALETTE aria-label="Command palette"
+            on:close=move |_| {
+                typed.set(String::new());
+                at.set(0);
+            }>
             <div class="pal-in">
                 {icon(Icon::Search)}
                 <label for="palette-input" class="sr-only">"Search commands and collections"</label>

@@ -1,6 +1,6 @@
 [package]
 name = "ef-desktop"
-description = "The desktop app: the UI bundle in a Tauri window, with the service behind one command."
+description = "Emberfield, a desktop workbench for Google Cloud Firestore: browse, query and edit documents."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

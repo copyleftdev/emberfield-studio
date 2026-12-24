@@ -80,17 +80,25 @@ fn DeletedBanner() -> impl IntoView {
     }
 }
 
+/// The id of whichever tab is in front.
+const FRONT_TAB: &str = "front-tab";
+
 /// One tab per open collection.
 #[component]
 pub(crate) fn Tabs() -> impl IntoView {
     let app = expect_context::<App>();
+    // The strip scrolls sideways without a scrollbar, so the tab in front is brought into view.
+    let _front = Effect::new(move |_| {
+        let _ = (app.region.get(), app.front_tab(), app.tabs().len());
+        request_animation_frame(|| bridge::reveal(FRONT_TAB));
+    });
     view! {
         <div class="tabs" role="tablist" aria-label="Workbench tabs">
             {move || app.tabs().into_iter().map(|(index, collection)| {
                 let front = move || app.region.get() == Region::Explorer && app.front_tab() == Some(index);
                 let close_label = format!("Close {collection}");
                 view! {
-                    <span class="tab" class:front=front>
+                    <span class="tab" class:front=front id=move || front().then_some(FRONT_TAB)>
                         <button role="tab" aria-selected=move || if front() { "true" } else { "false" }
                             tabindex=move || if front() { "0" } else { "-1" }
                             on:click=move |_| app.show_tab(index)>
@@ -120,7 +128,7 @@ fn DocumentTab() -> impl IntoView {
     };
     view! {
         <Show when=move || path().is_some()>
-            <span class="tab" class:front=front>
+            <span class="tab" class:front=front id=move || front().then_some(FRONT_TAB)>
                 <button role="tab" aria-selected=move || if front() { "true" } else { "false" }
                     on:click=move |_| app.go(Region::Editor)>
                     {icon(Icon::FileJson)} <span class="mono">{path}</span>

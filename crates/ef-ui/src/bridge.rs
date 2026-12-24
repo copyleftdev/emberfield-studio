@@ -25,7 +25,7 @@ export function copy_text(text) {
 }
 export function reveal(id) {
   const el = document.getElementById(id);
-  if (el) { el.scrollIntoView({ block: 'nearest' }); }
+  if (el) { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 }
 export function set_appearance(theme, density) {
   const root = document.documentElement;

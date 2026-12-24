@@ -821,6 +821,42 @@ document, request size) are untested; the emulator accepted every document. `mak
 the one started by `make enterprise-emulator`; one service test fails under
 `make sample-emulator`.
 
+Release 0.1.0 and its acceptance walk, 2026-12-23:
+
+- **0.1.0 released** as a pre-release on the repository: unsigned installers for Windows
+  (`.exe`, `.msi`), macOS on Apple silicon (`.dmg`) and Linux (`.deb`, `.rpm`, AppImage), with a
+  `SHA256SUMS` file, attached by a `release` job that runs on a `v*` tag. Licence: MIT or
+  Apache-2.0.
+- **The released Linux binary** (from the `.deb`) passed `dev/desktop_check.py`; the AppImage
+  starts. The same interface was walked by hand against the sample database, the Enterprise
+  emulator and the stand-in for Google.
+- **Found and fixed for 0.1.1:**
+  - On an Enterprise edition database a core query with no `ORDER BY` comes back in no fixed
+    order, and the next page's cursor assumed name order: 120 orders showed as 174 rows over
+    two pages, 112 of them distinct. The full order (`ef_query::page_order`) is now sent on
+    every run, first page included. A test pages the Enterprise emulator two at a time; it
+    fails without the change. Seen on the emulator only.
+  - One long value set its column's width (13,251 px); cells are now at most 480 px wide.
+  - The tab strip was clipped by its own scrollbar; it now has none and brings the front tab
+    into view.
+  - Ctrl+Enter ran the query only from inside the editor; it now runs from anywhere on the
+    page with no dialog open.
+  - At 1024 px and narrower the empty details panel covered the workspace; it now shows only
+    while it has a document.
+  - In Query Studio the results were squeezed to nothing under the builder and run details;
+    they keep 200 px and the page scrolls.
+  - The command palette kept its last search text.
+  - Smaller: no "Read-only" badge in the inspector on a connection that can write; an About
+    section with the version; an "SQL reference" in Query Studio and the README; code is
+    drawn without ligatures (`!=` was shown as one sign); the sticky ID header is opaque; a
+    vector may be typed with square brackets; plainer text for a mistyped address; a real
+    description in the Linux packages.
+- **Left as they are:** saving a query under a name in use replaces it without asking; the
+  edition is not shown before connecting.
+- **Not walked:** the app on Windows or macOS; real Google Cloud (the stand-in only); adding a
+  service account key through the dialog.
+
+
 ### M4 Editing
 
 Draft as base snapshot plus typed patch, review diff, minimal field-mask commit with an `updateTime`

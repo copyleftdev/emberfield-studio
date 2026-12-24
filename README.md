@@ -106,6 +106,21 @@ specification and brand kit.
 The lint wall (`Cargo.toml`, `clippy.toml`) holds the code to the Power of Ten and TigerStyle: no
 recursion, no `unwrap` outside tests, functions of at most 70 lines, bounded loops.
 
+## Query language
+
+Query Studio reads one `SELECT` per query; the same summary is in the app under "SQL reference".
+
+```text
+SELECT * | field, a.b, `odd name` | COUNT(*), SUM(f), AVG(f)
+FROM orders | `orders/ord_1/items` | COLLECTION_GROUP(items)
+[WHERE filter] [ORDER BY field [ASC|DESC], ...] [LIMIT n] [OFFSET n]
+```
+
+Filters: `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN (..)`, `NOT IN (..)`, `BETWEEN a AND b`, `IS NULL`,
+`IS NOT NULL`, `= NAN`, `ARRAY_CONTAINS(tags, 'new')`, `ARRAY_CONTAINS_ANY(tags, ['new', 'sale'])`,
+joined with `AND`, `OR` and parentheses. Values: numbers, quoted strings, `TRUE`, `NULL`,
+`TIMESTAMP '2026-01-01T00:00:00Z'`, `REF('orders/ord_1')`, `GEOPOINT(lat, lng)`, `X'00ff'`, `[1, 2]`.
+
 ## Licence
 
 Licensed under either of the Apache License, Version 2.0 (`LICENSE-APACHE`) or the MIT licence

@@ -1219,7 +1219,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "ef-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "ef-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ef-query",
  "ef-value",
@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "ef-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ef-api",
  "ef-service",
@@ -1248,7 +1248,7 @@ dependencies = [
 
 [[package]]
 name = "ef-fake"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "gcloud-sdk",
@@ -1258,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "ef-gcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -1277,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "ef-query"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ef-value",
  "sqlparser",
@@ -1285,7 +1285,7 @@ dependencies = [
 
 [[package]]
 name = "ef-seed"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ef-gcp",
  "ef-query",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "ef-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -1316,7 +1316,7 @@ dependencies = [
 
 [[package]]
 name = "ef-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rusqlite",
  "rusqlite_migration",
@@ -1324,7 +1324,7 @@ dependencies = [
 
 [[package]]
 name = "ef-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ef-api",
  "ef-core",
@@ -1339,7 +1339,7 @@ dependencies = [
 
 [[package]]
 name = "ef-value"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "serde_json",
@@ -1347,7 +1347,7 @@ dependencies = [
 
 [[package]]
 name = "ef-web"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "ef-fake",

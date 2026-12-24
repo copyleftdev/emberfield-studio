@@ -534,7 +534,10 @@ fn Pager() -> impl IntoView {
                         l.docs.len()
                     )
                 } else {
-                    format!("Sampled fields from {} loaded documents", l.docs.len())
+                    match l.docs.len() {
+                        1 => "Sampled fields from 1 loaded document".to_owned(),
+                        n => format!("Sampled fields from {n} loaded documents"),
+                    }
                 }
             })
         })

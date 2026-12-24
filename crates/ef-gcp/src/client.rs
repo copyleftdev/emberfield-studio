@@ -151,15 +151,22 @@ pub(crate) fn header(value: &str) -> Result<MetadataValue<Ascii>, Error> {
         .map_err(|_| Error::Endpoint("a request header holds a character it may not".to_owned()))
 }
 
+/// What to say when an address cannot be made into an endpoint at all.
+fn not_an_address(error: &dyn std::fmt::Display) -> String {
+    format!(
+        "That is not an address a connection can be made to ({error}). Write a host and a port, like 127.0.0.1:8080."
+    )
+}
+
 /// A channel to `endpoint`. An `https` endpoint is verified against the bundled web roots; a plain
 /// `http` one is only ever a local stand-in.
 pub(crate) async fn channel_to(endpoint: &str) -> Result<Channel, Error> {
-    let mut channel =
-        Channel::from_shared(endpoint.to_owned()).map_err(|e| Error::Endpoint(e.to_string()))?;
+    let mut channel = Channel::from_shared(endpoint.to_owned())
+        .map_err(|e| Error::Endpoint(not_an_address(&e)))?;
     if endpoint.starts_with("https://") {
         channel = channel
             .tls_config(ClientTlsConfig::new().with_webpki_roots())
-            .map_err(|e| Error::Endpoint(e.to_string()))?;
+            .map_err(|e| Error::Endpoint(not_an_address(&e)))?;
     }
     channel
         .connect()
@@ -175,7 +182,7 @@ impl Client {
     /// The host is not an address, or nothing answers there.
     pub async fn emulator(host: &str, target: Target) -> Result<Self, Error> {
         let endpoint = Channel::from_shared(format!("http://{host}"))
-            .map_err(|e| Error::Endpoint(e.to_string()))?;
+            .map_err(|e| Error::Endpoint(not_an_address(&e)))?;
         let channel = endpoint
             .connect()
             .await

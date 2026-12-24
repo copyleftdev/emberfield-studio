@@ -190,9 +190,8 @@ fn cursor_after(orders: &[ef_query::Order], after: &Document) -> Result<pb::Curs
     })
 }
 
-/// The parent resource and the `StructuredQuery` for `query`. With `after`, the query is sent
-/// with its full order written out and starts after that document; its `OFFSET` is not applied
-/// again.
+/// The parent resource and the `StructuredQuery` for `query`, with its full order written out.
+/// With `after`, it starts after that document and its `OFFSET` is not applied again.
 pub(crate) fn structured(
     query: &Query,
     target: &Target,
@@ -210,9 +209,13 @@ pub(crate) fn structured(
         }),
         Projection::All | Projection::Aggregates(_) => None,
     };
-    let orders = match after {
-        Some(_) => ef_query::page_order(query),
-        None => query.order_by.clone(),
+    // The full order is always written out, the document name last. A Standard edition
+    // database applies the same order by itself; an Enterprise edition one returns an unordered
+    // query in no fixed order, and the next page's cursor would then repeat and skip documents.
+    // An aggregation has no rows to order.
+    let orders = match (&query.projection, after) {
+        (Projection::Aggregates(_), None) => query.order_by.clone(),
+        _ => ef_query::page_order(query),
     };
     let start_at = after
         .map(|after| cursor_after(&orders, after))
