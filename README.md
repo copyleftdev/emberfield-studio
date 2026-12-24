@@ -1,6 +1,7 @@
 # Emberfield · Firestore Studio
 
 [![ci](https://github.com/copyleftdev/emberfield-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/copyleftdev/emberfield-studio/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/copyleftdev/emberfield-studio/badge)](https://scorecard.dev/viewer/?uri=github.com/copyleftdev/emberfield-studio)
 [![licence: MIT or Apache-2.0](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-blue)](#licence)
 
 A desktop workbench for Cloud Firestore, written in Rust: a Tauri 2 app for Windows, macOS and Linux
@@ -132,10 +133,13 @@ joined with `AND`, `OR` and parentheses. Values: numbers, quoted strings, `TRUE`
   updates weekly.
 - **The workflow:** every action is pinned by commit, and the token it runs with can only read
   unless a job says otherwise.
-- **Releases:** each one carries `SHA256SUMS` and a bill of materials (`.cdx.json`, CycloneDX).
-  Once the repository is public, each installer also gets a signed build provenance statement
-  (`gh attestation verify <file> --repo copyleftdev/emberfield-studio`) and the repository an
-  OpenSSF Scorecard.
+- **Releases:** from 0.1.2 on, each one carries `SHA256SUMS`, a bill of materials (`.cdx.json`,
+  CycloneDX) and a signed build provenance statement for every installer, which shows it was
+  built by this repository's workflow from the tagged commit:
+  `gh attestation verify <file> --repo copyleftdev/emberfield-studio`.
+- **Analysis:** CodeQL over the Rust code and the workflows, OpenSSF Scorecard weekly, and three
+  fuzz targets (`fuzz/`) run weekly: the SQL parser, the Firestore wire JSON and the editor's
+  value boxes.
 - **Not yet:** the installers are not signed with an Apple or Microsoft certificate.
 
 ## Licence

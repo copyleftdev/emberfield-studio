@@ -26,9 +26,9 @@ The latest release. There are no back-ported fixes.
 
 ## Checking a download
 
-Every release lists a `SHA256SUMS` file. Once this repository is public, each installer also
-carries a signed build provenance statement, which shows it was built by this repository's
-workflow from the tagged commit:
+Every release lists a `SHA256SUMS` file. From 0.1.2 on, each installer also carries a signed
+build provenance statement, which shows it was built by this repository's workflow from the
+tagged commit:
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
