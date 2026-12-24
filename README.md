@@ -1,5 +1,8 @@
 # Emberfield · Firestore Studio
 
+[![ci](https://github.com/copyleftdev/emberfield-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/copyleftdev/emberfield-studio/actions/workflows/ci.yml)
+[![licence: MIT or Apache-2.0](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-blue)](#licence)
+
 A desktop workbench for Cloud Firestore, written in Rust: a Tauri 2 app for Windows, macOS and Linux
 with a Leptos interface compiled to WebAssembly. The name and brand are provisional and nothing here
 is affiliated with Google.
@@ -120,6 +123,20 @@ Filters: `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN (..)`, `NOT IN (..)`, `BETWEEN a A
 `IS NOT NULL`, `= NAN`, `ARRAY_CONTAINS(tags, 'new')`, `ARRAY_CONTAINS_ANY(tags, ['new', 'sale'])`,
 joined with `AND`, `OR` and parentheses. Values: numbers, quoted strings, `TRUE`, `NULL`,
 `TIMESTAMP '2026-01-01T00:00:00Z'`, `REF('orders/ord_1')`, `GEOPOINT(lat, lng)`, `X'00ff'`, `[1, 2]`.
+
+## Trust
+
+- **Reporting a problem:** `SECURITY.md`.
+- **Dependencies:** `cargo deny check` runs in CI before anything is built: no crate with a known
+  vulnerability, only the licences listed in `deny.toml`, only crates.io. Dependabot proposes
+  updates weekly.
+- **The workflow:** every action is pinned by commit, and the token it runs with can only read
+  unless a job says otherwise.
+- **Releases:** each one carries `SHA256SUMS` and a bill of materials (`.cdx.json`, CycloneDX).
+  Once the repository is public, each installer also gets a signed build provenance statement
+  (`gh attestation verify <file> --repo copyleftdev/emberfield-studio`) and the repository an
+  OpenSSF Scorecard.
+- **Not yet:** the installers are not signed with an Apple or Microsoft certificate.
 
 ## Licence
 

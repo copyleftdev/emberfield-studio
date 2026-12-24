@@ -1,0 +1,40 @@
+# What `cargo deny check` enforces in CI: no known-vulnerable dependency, only the licences
+# listed here, and crates only from crates.io.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+# A vulnerability anywhere fails the build. "Unmaintained" fails only for a crate this workspace
+# depends on directly; deeper ones (today: paste, and zvariant under the Linux keyring) are for
+# their own dependants to replace.
+unmaintained = "workspace"
+
+[licenses]
+version = 2
+# Permissive licences, and MPL-2.0, whose terms cover only its own files (cssparser and
+# option-ext, under the web view).
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+    "CC0-1.0",
+    "BSL-1.0",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
